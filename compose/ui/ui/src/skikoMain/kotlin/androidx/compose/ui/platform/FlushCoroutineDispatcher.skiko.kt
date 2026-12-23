@@ -16,6 +16,7 @@
 
 package androidx.compose.ui.platform
 
+import androidx.compose.ui.internal.getCurrentThreadId
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
@@ -29,6 +30,7 @@ import kotlinx.coroutines.DisposableHandle
 import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.handleCoroutineException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
@@ -45,22 +47,20 @@ import kotlinx.coroutines.yield
 internal class FlushCoroutineDispatcher(
     scope: CoroutineScope
 ) : CoroutineDispatcher(), Delay {
-    // Dispatcher should always be alive, even if Job is cancelled. Otherwise coroutines which
-    // use this dispatcher won't be properly cancelled.
+    // Dispatcher should always be alive, even if the outer Job is cancelled; SupervisorJob keeps
+    // uncaught exceptions from fallback delayed-task coroutines from cancelling this scope.
     // TODO replace it by scope.coroutineContext[CoroutineDispatcher] when it will be no longer experimental
-    private val scope = CoroutineScope(scope.coroutineContext.minusKey(Job))
-    private val immediateTasks = ArrayDeque<Runnable>()
+    private val scope = CoroutineScope(scope.coroutineContext.minusKey(Job) + SupervisorJob())
+    private val immediateTasks = ImmediateTaskQueue()
     private val delayedTasks = ArrayDeque<Runnable>()
     private val immediateTasksLock = makeSynchronizedObject()
     private val delayedTasksLock = makeSynchronizedObject()
-    private var immediateTasksEnqueueSeq = 0L
-    private var immediateTasksDequeueSeq = 0L
     private var scheduledDrains = 0
     // A task without its own host post still needs a retry if all pending drains fail.
     private var piggybacked = false
     private var isLaunchingNestedBackup = false
     @Volatile
-    private var isPerformingRun = false
+    private var performingRunThreadId = NO_THREAD_ID
     private val runLock = makeSynchronizedObject()
 
     override fun isDispatchNeeded(context: CoroutineContext): Boolean {
@@ -70,9 +70,9 @@ internal class FlushCoroutineDispatcher(
 
     override fun dispatch(context: CoroutineContext, block: Runnable) {
         var shouldSchedule = false
+        var taskSeq = 0L
         synchronized(immediateTasksLock) {
-            immediateTasks.add(block)
-            immediateTasksEnqueueSeq++
+            taskSeq = immediateTasks.enqueue(block)
             // Keep up to 2 host drains pending for multi-task queues so a nested host event loop
             // (e.g. Swing SecondaryLoop) entered by the first task can still pump remaining tasks.
             if (scheduledDrains < 2 && immediateTasks.size > scheduledDrains) {
@@ -83,8 +83,16 @@ internal class FlushCoroutineDispatcher(
             }
         }
         if (shouldSchedule) {
-            launchDrain()
+            launchDrain(hasRollback = true, rollbackSeq = taskSeq)
         }
+    }
+
+    private fun shouldForceDispatchOnCurrentThread(): Boolean {
+        val runThreadId = performingRunThreadId
+        if (runThreadId == NO_THREAD_ID || runThreadId != getCurrentThreadId()) return false
+        val hostDispatcher =
+            scope.coroutineContext[ContinuationInterceptor] as? CoroutineDispatcher
+        return hostDispatcher != null && !hostDispatcher.isDispatchNeeded(scope.coroutineContext)
     }
 
     // Tracks one scheduled host drain so its slot is released at most once (on drain start,
@@ -100,15 +108,19 @@ internal class FlushCoroutineDispatcher(
         }
 
         fun onCompletion(cause: Throwable?) {
-            if (cause != null) {
-                if (claimRetryIfNeeded(this)) launchDrain()
+            if (cause != null && claimRetryIfNeeded(this)) {
+                launchDrain()
             }
         }
     }
 
     private fun claimRetryIfNeeded(slot: DrainSlot): Boolean = synchronized(immediateTasksLock) {
+        claimRetryIfNeededLocked(slot)
+    }
+
+    private fun claimRetryIfNeededLocked(slot: DrainSlot): Boolean {
         if (!slot.releaseLocked()) return false
-        if (piggybacked && scheduledDrains == 0 && immediateTasks.isNotEmpty()) {
+        return if (piggybacked && scheduledDrains == 0 && immediateTasks.isNotEmpty) {
             piggybacked = false
             scheduledDrains++
             true
@@ -117,43 +129,112 @@ internal class FlushCoroutineDispatcher(
         }
     }
 
-    private fun launchDrain(forceDispatch: Boolean = false) {
+    private fun launchDrain(
+        forceDispatch: Boolean = false,
+        isNestedBackup: Boolean = false,
+        hasRollback: Boolean = false,
+        rollbackSeq: Long = 0L,
+    ) {
+        var canRollback = hasRollback
+        var primaryFailure: Throwable? = null
         while (true) {
             val slot = DrainSlot()
+            var enteredCoroutineLaunch = false
             try {
-                // forceDispatch is used for nested-loop backups (e.g. 2-level Swing SecondaryLoop
-                // on Dispatchers.Main.immediate): UNDISPATCHED + yield() forces an async host post
-                // instead of running inline, while isLaunchingNestedBackup guards sync dispatchers.
-                if (forceDispatch) isLaunchingNestedBackup = true
-                val job = try {
-                    scope.launch(
-                        start = if (forceDispatch) {
-                            CoroutineStart.UNDISPATCHED
-                        } else {
-                            CoroutineStart.DEFAULT
-                        }
-                    ) {
-                        if (forceDispatch) yield()
-                        drainImmediateTasksOnce(slot)
-                    }
-                } finally {
-                    if (forceDispatch) isLaunchingNestedBackup = false
-                }
+                val effectiveForceDispatch =
+                    forceDispatch || isNestedBackup || shouldForceDispatchOnCurrentThread()
+                enteredCoroutineLaunch = true
+                val job = launchDrainCoroutine(slot, effectiveForceDispatch, isNestedBackup)
                 if (job.isCancelled) {
-                    if (!claimRetryIfNeeded(slot)) return
+                    if (!claimRetryIfNeeded(slot)) break
+                    canRollback = false
                     continue
                 }
                 job.invokeOnCompletion { cause ->
                     slot.onCompletion(cause)
                 }
-                return
+                break
             } catch (e: Throwable) {
-                synchronized(immediateTasksLock) {
-                    slot.releaseLocked()
+                var rolledBack = false
+                val shouldRetry = synchronized(immediateTasksLock) {
+                    if (canRollback && immediateTasks.rollback(rollbackSeq)) {
+                        rolledBack = true
+                        primaryFailure = e
+                        if (immediateTasks.isEmpty) {
+                            piggybacked = false
+                        }
+                    }
+                    canRollback = false
+                    claimRetryIfNeededLocked(slot)
                 }
-                throw e
+                if (!rolledBack && !enteredCoroutineLaunch && e !is CancellationException) {
+                    handleCoroutineException(scope.coroutineContext, e)
+                }
+                if (shouldRetry) continue
+                break
             }
         }
+        primaryFailure?.let { throw it }
+    }
+
+    private fun launchDrainCoroutine(
+        slot: DrainSlot,
+        forceDispatch: Boolean,
+        isNestedBackup: Boolean,
+    ): Job {
+        // yield() only dispatches through a DispatchedContinuation; a custom
+        // non-dispatcher ContinuationInterceptor already intercepts CoroutineStart.DEFAULT.
+        val useUndispatchedYield =
+            forceDispatch &&
+                scope.coroutineContext[ContinuationInterceptor] is CoroutineDispatcher
+        val launchingThreadId = if (useUndispatchedYield) getCurrentThreadId() else NO_THREAD_ID
+        var isLaunchingOnCurrentStack = true
+        var needsDefaultRelaunch = false
+        val previousLaunchingNestedBackup = isLaunchingNestedBackup
+        if (isNestedBackup) isLaunchingNestedBackup = true
+        var job = try {
+            scope.launch(
+                start = if (useUndispatchedYield) {
+                    CoroutineStart.UNDISPATCHED
+                } else {
+                    CoroutineStart.DEFAULT
+                }
+            ) {
+                if (useUndispatchedYield) {
+                    yield()
+                    if (
+                        !isNestedBackup &&
+                        getCurrentThreadId() == launchingThreadId &&
+                        isLaunchingOnCurrentStack
+                    ) {
+                        // yield() returned without suspending asynchronously (e.g.
+                        // Dispatchers.Unconfined with an empty unconfined queue); relaunch
+                        // with DEFAULT so an active unconfined loop trampolines in FIFO order.
+                        needsDefaultRelaunch = true
+                        return@launch
+                    }
+                }
+                drainImmediateTasksOnce(slot)
+            }
+        } finally {
+            isLaunchingOnCurrentStack = false
+            if (isNestedBackup) isLaunchingNestedBackup = previousLaunchingNestedBackup
+        }
+        if (useUndispatchedYield && job.isCompleted && job.isCancelled) {
+            var yieldFailure: Throwable? = null
+            job.invokeOnCompletion { cause ->
+                if (cause != null && cause !is CancellationException) {
+                    yieldFailure = cause
+                }
+            }
+            yieldFailure?.let { throw it }
+        }
+        if (needsDefaultRelaunch) {
+            job = scope.launch(start = CoroutineStart.DEFAULT) {
+                drainImmediateTasksOnce(slot)
+            }
+        }
+        return job
     }
 
     private fun drainImmediateTasksOnce(slot: DrainSlot) {
@@ -165,10 +246,13 @@ internal class FlushCoroutineDispatcher(
                 return
             }
 
-            val wasPerformingRun = isPerformingRun
+            val previousRunThreadId = performingRunThreadId
+            val wasPerformingRun = previousRunThreadId != NO_THREAD_ID
+            val currentThreadId = getCurrentThreadId()
             val endSeq: Long
             var task: Runnable?
             var shouldScheduleNestedBackup = false
+            var drainDepthRegistered = false
 
             // Lock order is always runLock -> immediateTasksLock. Pop one task at a time up to
             // endSeq instead of swapping out the queue so nested flush()/scene.render() still sees
@@ -176,11 +260,13 @@ internal class FlushCoroutineDispatcher(
             synchronized(immediateTasksLock) {
                 slot.releaseLocked()
                 piggybacked = false
-                endSeq = immediateTasksEnqueueSeq
-                task = removeFirstImmediateTaskLocked()
+                endSeq = immediateTasks.currentEndSeq
+                task = immediateTasks.removeFirst()
                 if (task != null) {
-                    isPerformingRun = true
-                    if (wasPerformingRun && scheduledDrains == 0 && immediateTasks.isNotEmpty()) {
+                    immediateTasks.beginDrain(endSeq)
+                    drainDepthRegistered = true
+                    performingRunThreadId = currentThreadId
+                    if (wasPerformingRun && scheduledDrains == 0 && immediateTasks.isNotEmpty) {
                         scheduledDrains++
                         shouldScheduleNestedBackup = true
                     }
@@ -192,12 +278,7 @@ internal class FlushCoroutineDispatcher(
             val scopeContext = scope.coroutineContext
             try {
                 if (shouldScheduleNestedBackup) {
-                    try {
-                        launchDrain(forceDispatch = true)
-                    } catch (_: CancellationException) {
-                    } catch (e: Throwable) {
-                        handleCoroutineException(scopeContext, e)
-                    }
+                    launchDrain(forceDispatch = true, isNestedBackup = true)
                 }
 
                 while (true) {
@@ -208,15 +289,26 @@ internal class FlushCoroutineDispatcher(
                         handleCoroutineException(scopeContext, e)
                     }
 
-                    currentTask = synchronized(immediateTasksLock) {
-                        if (immediateTasksDequeueSeq - endSeq >= 0L) {
-                            return
+                    val nextTask = synchronized(immediateTasksLock) {
+                        val next = immediateTasks.removeFirstBefore(endSeq)
+                        if (immediateTasks.isEmpty) {
+                            piggybacked = false
                         }
-                        removeFirstImmediateTaskLocked() ?: return
+                        if (next == null) {
+                            immediateTasks.endDrain()
+                            drainDepthRegistered = false
+                        }
+                        next
                     }
+                    currentTask = nextTask ?: return
                 }
             } finally {
-                isPerformingRun = wasPerformingRun
+                if (drainDepthRegistered) {
+                    synchronized(immediateTasksLock) {
+                        immediateTasks.endDrain()
+                    }
+                }
+                performingRunThreadId = previousRunThreadId
             }
         }
     }
@@ -225,10 +317,13 @@ internal class FlushCoroutineDispatcher(
      * Whether the dispatcher has immediate tasks pending.
      */
     fun hasImmediateTasks(): Boolean {
-        // Fast path reads volatile isPerformingRun; when false, re-check under immediateTasksLock
-        // because drainImmediateTasksOnce() takes tasks and sets isPerformingRun atomically.
-        return isPerformingRun ||
-            synchronized(immediateTasksLock) { immediateTasks.isNotEmpty() || isPerformingRun }
+        // Fast path reads volatile performingRunThreadId; when idle, re-check under
+        // immediateTasksLock because drainImmediateTasksOnce() pops tasks and publishes
+        // performingRunThreadId atomically.
+        return performingRunThreadId != NO_THREAD_ID ||
+            synchronized(immediateTasksLock) {
+                immediateTasks.isNotEmpty || performingRunThreadId != NO_THREAD_ID
+            }
     }
 
     /**
@@ -245,7 +340,11 @@ internal class FlushCoroutineDispatcher(
         // pending at the start
         while (true) {
             val task = synchronized(immediateTasksLock) {
-                removeFirstImmediateTaskLocked()
+                val next = immediateTasks.removeFirst()
+                if (immediateTasks.isEmpty) {
+                    piggybacked = false
+                }
+                next
             } ?: return@performRun
 
             task.run()
@@ -254,20 +353,13 @@ internal class FlushCoroutineDispatcher(
 
     // the lock is needed to be certain that all tasks will be completed after `flush` method
     private fun performRun(body: () -> Unit) = synchronized(runLock) {
-        val wasPerformingRun = isPerformingRun
+        val previousRunThreadId = performingRunThreadId
         try {
-            isPerformingRun = true
+            performingRunThreadId = getCurrentThreadId()
             body()
         } finally {
-            isPerformingRun = wasPerformingRun
+            performingRunThreadId = previousRunThreadId
         }
-    }
-
-    private fun removeFirstImmediateTaskLocked(): Runnable? {
-        val task = immediateTasks.removeFirstOrNull() ?: return null
-        if (immediateTasks.isEmpty()) piggybacked = false
-        immediateTasksDequeueSeq++
-        return task
     }
 
     override fun scheduleResumeAfterDelay(timeMillis: Long, continuation: CancellableContinuation<Unit>) {
@@ -343,6 +435,105 @@ internal class FlushCoroutineDispatcher(
         }
     }
 }
+
+/**
+ * FIFO immediate-task queue with O(1) sequence-indexed rollback tombstones.
+ *
+ * Not thread-safe on its own; callers must hold [FlushCoroutineDispatcher.immediateTasksLock].
+ * Null tombstones mark tasks rolled back after a synchronous throw from the host dispatcher,
+ * preserving sequence offsets for active drains until trimmed from the head or tail.
+ */
+private class ImmediateTaskQueue {
+    private val tasks = ArrayDeque<Runnable?>()
+    var size = 0
+        private set
+    private var enqueueSeq = 0L
+    private var dequeueSeq = 0L
+    private var activeDrainDepth = 0
+    private var activeDrainMaxEndSeq = 0L
+
+    val isEmpty: Boolean
+        get() = size == 0
+
+    val isNotEmpty: Boolean
+        get() = size > 0
+
+    val currentEndSeq: Long
+        get() = enqueueSeq
+
+    fun enqueue(task: Runnable): Long {
+        val seq = enqueueSeq++
+        tasks.addLast(task)
+        size++
+        return seq
+    }
+
+    fun removeFirst(): Runnable? {
+        trimLeadingTombstones()
+        if (tasks.isEmpty()) return null
+        val task = tasks.removeFirst()
+        dequeueSeq++
+        size--
+        trimLeadingTombstones()
+        return task
+    }
+
+    fun removeFirstBefore(endSeq: Long): Runnable? {
+        if (dequeueSeq - endSeq >= 0L) return null
+        return removeFirst()
+    }
+
+    fun beginDrain(endSeq: Long) {
+        if (activeDrainDepth == 0 || endSeq - activeDrainMaxEndSeq > 0L) {
+            activeDrainMaxEndSeq = endSeq
+        }
+        activeDrainDepth++
+    }
+
+    fun endDrain() {
+        if (--activeDrainDepth == 0) {
+            trimTrailingTombstones()
+        }
+    }
+
+    fun rollback(taskSeq: Long): Boolean {
+        val offset = taskSeq - dequeueSeq
+        if (offset < 0L || offset >= tasks.size) return false
+        val index = offset.toInt()
+        if (tasks[index] == null) return false
+        tasks[index] = null
+        size--
+        if (size == 0) {
+            tasks.clear()
+            dequeueSeq = enqueueSeq
+        } else {
+            trimLeadingTombstones()
+            trimTrailingTombstones()
+        }
+        return true
+    }
+
+    private fun trimLeadingTombstones() {
+        while (tasks.isNotEmpty() && tasks.first() == null) {
+            tasks.removeFirst()
+            dequeueSeq++
+        }
+    }
+
+    private fun trimTrailingTombstones() {
+        val minEnqueueSeq = if (activeDrainDepth == 0) dequeueSeq else activeDrainMaxEndSeq
+        while (
+            tasks.isNotEmpty() &&
+            tasks.last() == null &&
+            enqueueSeq - minEnqueueSeq > 0L
+        ) {
+            tasks.removeLast()
+            enqueueSeq--
+        }
+    }
+}
+
+private const val NO_THREAD_ID = -1L
 
 // Reuse a pre-created exception to avoid capturing a new stack trace on every cancellation.
 private val DelayedTaskCancellationException =

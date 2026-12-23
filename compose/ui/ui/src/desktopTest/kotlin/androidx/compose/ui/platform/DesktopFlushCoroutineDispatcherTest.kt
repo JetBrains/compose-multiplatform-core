@@ -378,4 +378,51 @@ class DesktopFlushCoroutineDispatcherTest {
             executor.shutdownNow()
         }
     }
+
+    @Test
+    fun reentrant_dispatch_before_swing_secondary_loop_on_immediate_dispatcher_does_not_deadlock() {
+        val dispatcher = FlushCoroutineDispatcher(CoroutineScope(Dispatchers.Main.immediate))
+        val edtBlocked = CountDownLatch(1)
+        val releaseEdt = CountDownLatch(1)
+        val loopRef = AtomicReference<SecondaryLoop?>()
+        val result = CompletableFuture<List<String>>()
+        val trace = mutableListOf<String>()
+
+        try {
+            EventQueue.invokeLater {
+                edtBlocked.countDown()
+                releaseEdt.await(5, TimeUnit.SECONDS)
+            }
+            assertTrue(edtBlocked.await(5, TimeUnit.SECONDS))
+
+            dispatcher.dispatch(EmptyCoroutineContext, Runnable {
+                trace.add("T1-before-dispatch")
+                dispatcher.dispatch(EmptyCoroutineContext, Runnable {
+                    trace.add("T3")
+                })
+                val loop = Toolkit.getDefaultToolkit().systemEventQueue.createSecondaryLoop()
+                loopRef.set(loop)
+                trace.add("T1-enter-loop")
+                loop.enter()
+                trace.add("T1-after-loop")
+                result.complete(trace.toList())
+            })
+            dispatcher.dispatch(EmptyCoroutineContext, Runnable {
+                if (loopRef.get()?.exit() == true) {
+                    trace.add("T2-exit-loop")
+                } else {
+                    trace.add("T2-missed-loop")
+                }
+            })
+
+            releaseEdt.countDown()
+            assertEquals(
+                listOf("T1-before-dispatch", "T1-enter-loop", "T2-exit-loop", "T3", "T1-after-loop"),
+                result.get(5, TimeUnit.SECONDS)
+            )
+        } finally {
+            releaseEdt.countDown()
+            loopRef.get()?.exit()
+        }
+    }
 }
