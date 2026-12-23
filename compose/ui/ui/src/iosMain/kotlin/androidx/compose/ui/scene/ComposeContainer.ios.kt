@@ -257,6 +257,7 @@ internal class ComposeContainer(
         this.layoutInvalidationHandler = layoutInvalidationHandler
 
         val metalView = MetalView(
+            needsInteropSync = { mediator?.needsInteropSync == true },
             retrieveInteropTransaction = {
                 mediator?.retrieveInteropTransaction() ?: InteropSyncTransaction.Empty
             },
@@ -337,6 +338,7 @@ internal class ComposeContainer(
                     metalView.redrawer.onDraw(
                         needsSynchronousDraw = needsSynchronousDraw,
                         needsDraw = mediator.needsComposeSceneDraw,
+                        hasNewDrawInvalidation = mediator.hasPendingSceneDraw,
                         retrievePendingViewUpdatesInteropTransaction =
                             mediator::retrievePendingViewUpdatesInteropTransaction,
                     )

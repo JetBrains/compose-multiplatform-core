@@ -26,6 +26,7 @@ import org.jetbrains.skia.*
 import org.jetbrains.skia.gpu.makeMetalContext
 import org.jetbrains.skia.gpu.makeMetalTexture
 import org.jetbrains.skiko.ExperimentalSkikoApi
+import platform.Foundation.NSLockingProtocol
 import platform.Foundation.NSThread
 import platform.QuartzCore.*
 import platform.darwin.*
@@ -39,14 +40,21 @@ internal sealed interface MetalRedrawer {
     fun awaitRenderingCompletion()
     fun dispose()
     val hasInvalidations: Boolean
+    val needsRedraw: Boolean get() = false
+    fun setInBackground(inBackground: Boolean) {}
+    fun resetRetryCount() {}
 }
 
 internal inline fun MetalRedrawer.onDraw(
     needsSynchronousDraw: Boolean,
     needsDraw: Boolean,
+    hasNewDrawInvalidation: Boolean = needsDraw,
     retrievePendingViewUpdatesInteropTransaction: () -> InteropSyncTransaction,
 ) {
-    if (needsDraw || needsSynchronousDraw) {
+    if (needsDraw || needsSynchronousDraw || needsRedraw) {
+        if (hasNewDrawInvalidation || needsSynchronousDraw) {
+            resetRetryCount()
+        }
         render(waitUntilCompletion = needsSynchronousDraw)
     } else {
         performTransaction(retrievePendingViewUpdatesInteropTransaction())
@@ -73,7 +81,7 @@ internal class LegacyMetalRedrawer(
     @Suppress("USELESS_CAST")
     private val device = metalLayer.device as MTLDeviceProtocol?
         ?: throw IllegalStateException("CAMetalLayer.device can not be null")
-    private val queue = getCachedCommandQueue(device)
+    private val queue = CachedMetalCommandQueue.acquire(device)
     @OptIn(ExperimentalSkikoApi::class)
     private val context = makeMetalContext(device.objcPtr(), queue.objcPtr())
     private val pictureRecorder = PictureRecorder()
@@ -141,7 +149,7 @@ internal class LegacyMetalRedrawer(
 
         draw = { _ -> }
 
-        releaseCachedCommandQueue(queue)
+        CachedMetalCommandQueue.release(queue)
 
         pictureRecorder.close()
         context.close()
@@ -286,45 +294,44 @@ internal class LegacyMetalRedrawer(
         transaction.performTransaction()
     }
 
-    companion object {
-        private class CachedCommandQueue(
-            val queue: MTLCommandQueueProtocol,
-            var refCount: Int = 1
-        )
+}
 
-        /**
-         * Cached command queue record. Assumed to be associated with default MTLDevice.
-         */
-        private var cachedCommandQueue: CachedCommandQueue? = null
+internal object CachedMetalCommandQueue {
+    private var queue: MTLCommandQueueProtocol? = null
+    private var refCount: Int = 0
 
-        /**
-         * Get an existing command queue associated with the device or create a new one and cache it.
-         * Assumed to be run on the main thread.
-         */
-        private fun getCachedCommandQueue(device: MTLDeviceProtocol): MTLCommandQueueProtocol {
-            val cached = cachedCommandQueue
-            if (cached != null) {
-                cached.refCount++
-                return cached.queue
-            } else {
-                val queue = device.newCommandQueue() ?: throw IllegalStateException("MTLDevice.newCommandQueue() returned null")
-                cachedCommandQueue = CachedCommandQueue(queue)
-                return queue
+    fun acquire(device: MTLDeviceProtocol): MTLCommandQueueProtocol {
+        check(NSThread.isMainThread) { "CachedMetalCommandQueue.acquire() must be called on main thread" }
+        val existing = queue
+        if (existing != null && existing.device == device) {
+            refCount++
+            return existing
+        }
+        val created = device.newCommandQueue()
+            ?: throw IllegalStateException("MTLDevice.newCommandQueue() returned null")
+        if (existing == null) {
+            queue = created
+            refCount = 1
+        }
+        return created
+    }
+
+    fun release(commandQueue: MTLCommandQueueProtocol) {
+        check(NSThread.isMainThread) { "CachedMetalCommandQueue.release() must be called on main thread" }
+        if (queue == commandQueue && refCount > 0) {
+            refCount--
+            if (refCount == 0) {
+                queue = null
             }
         }
+    }
+}
 
-        /**
-         * Release the cached command queue. Release the cache if refCount reaches 0.
-         * Assumed to be run on the main thread.
-         */
-        private fun releaseCachedCommandQueue(queue: MTLCommandQueueProtocol) {
-            val cached = cachedCommandQueue ?: return
-            if (cached.queue == queue) {
-                cached.refCount--
-                if (cached.refCount == 0) {
-                    cachedCommandQueue = null
-                }
-            }
-        }
+internal inline fun <T> NSLockingProtocol.doLocked(block: () -> T): T {
+    lock()
+    try {
+        return block()
+    } finally {
+        unlock()
     }
 }

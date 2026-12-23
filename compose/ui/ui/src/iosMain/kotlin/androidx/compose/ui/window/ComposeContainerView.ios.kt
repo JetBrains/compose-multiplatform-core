@@ -35,12 +35,15 @@ import platform.UIKit.UIEvent
 import platform.UIKit.UIGraphicsImageRenderer
 import platform.UIKit.UIImage
 import platform.UIKit.UIImageView
+import platform.UIKit.UISceneActivationStateBackground
+import platform.UIKit.UISceneActivationStateUnattached
 import platform.UIKit.UIScreen
 import platform.UIKit.UITraitCollection
 import platform.UIKit.UIUserInterfaceStyle
 import platform.UIKit.UIView
 import platform.UIKit.UIViewContentMode
 import platform.UIKit.UIWindow
+import platform.UIKit.UIWindowScene
 
 internal class ComposeContainerView(
     private val useOpaqueConfiguration: Boolean,
@@ -59,6 +62,7 @@ internal class ComposeContainerView(
     private var onTraitCollectionDidChange: () -> Unit = {}
     private var onDraw: (needsSynchronousDraw: Boolean) -> Unit = {}
     private var foregroundStateListener: SceneForegroundStateListener? = null
+    private var lastWindowScene: WeakReference<UIWindowScene>? = null
     private var onIntrinsicContentSizeInvalidated: (() -> Unit)? = null
     var onSizeThatFits: (CValue<CGSize>) -> CValue<CGSize>? = { null }
     var onIntrinsicContentSize: () -> CValue<CGSize>? = { null }
@@ -137,16 +141,25 @@ internal class ComposeContainerView(
 
         onTraitCollectionDidChange()
 
+        updateLastWindowScene()
+
+        foregroundStateListener?.dispose()
         if (metalView == null) {
-            foregroundStateListener?.dispose()
             foregroundStateListener = null
         } else {
+            val isHybrid = metalView.redrawer is HybridMetalRedrawer
             foregroundStateListener = SceneForegroundStateListener(getScene = {
-                window?.windowScene
+                window?.windowScene ?: if (isHybrid) lastWindowScene?.get() else null
             }) { isSceneInForeground ->
+                metalView.redrawer.setInBackground(!isSceneInForeground)
                 if (!isSceneInForeground) {
                     metalView.redrawer.awaitRenderingCompletion()
+                } else if (window != null && metalView.redrawer.needsRedraw) {
+                    setNeedsDisplay()
                 }
+            }
+            window?.let { currentWindow ->
+                metalView.redrawer.setInBackground(resolveInBackground(currentWindow))
             }
         }
         updateRedrawerState()
@@ -161,7 +174,16 @@ internal class ComposeContainerView(
     override fun didMoveToWindow() {
         super.didMoveToWindow()
 
+        updateLastWindowScene()
         onDidMoveToWindow(window)
+
+        window?.let { currentWindow ->
+            val inBackground = resolveInBackground(currentWindow)
+            metalView?.redrawer?.setInBackground(inBackground)
+            if (!inBackground && metalView?.redrawer?.needsRedraw == true) {
+                setNeedsSynchronousDraw()
+            }
+        }
 
         updateRedrawerState()
 
@@ -170,6 +192,18 @@ internal class ComposeContainerView(
         // that [onLayoutSubviews] will not be called when a [window] is set.
         setNeedsLayout()
     }
+
+    private fun updateLastWindowScene() {
+        window?.windowScene?.let { scene ->
+            lastWindowScene = WeakReference(scene)
+        }
+    }
+
+    private fun resolveInBackground(window: UIWindow): Boolean =
+        window.windowScene?.let { scene ->
+            scene.activationState == UISceneActivationStateBackground ||
+                scene.activationState == UISceneActivationStateUnattached
+        } ?: false
 
     private var isAnimating: Boolean = false
 
@@ -226,8 +260,12 @@ internal class ComposeContainerView(
     }
 
     private fun updateRedrawerState() {
-        if (foregroundStateListener?.isSceneInForeground == false) {
-            metalView?.redrawer?.awaitRenderingCompletion()
+        val redrawer = metalView?.redrawer ?: return
+        if (
+            foregroundStateListener?.isSceneInForeground == false ||
+            (window == null && redrawer !is HybridMetalRedrawer)
+        ) {
+            redrawer.awaitRenderingCompletion()
         }
     }
 
@@ -247,7 +285,7 @@ internal class ComposeContainerView(
     /**
      * Raise the flag to indicate that the view needs to be drawn synchronously with the next layout.
      */
-    private fun setNeedsSynchronousDraw() {
+    fun setNeedsSynchronousDraw() {
         needsSynchronousDraw = true
         setNeedsDisplay()
     }

@@ -45,17 +45,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.roundToIntRect
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.HybridMetalView
+import androidx.compose.ui.window.MetalRenderingMode
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.window.metalRenderingModeOverride
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.useContents
 import platform.CoreGraphics.CGImageGetHeight
 import platform.CoreGraphics.CGImageGetWidth
 import platform.Foundation.NSNotificationCenter
+import platform.QuartzCore.CAMetalLayer
 import platform.UIKit.UIApplicationDidReceiveMemoryWarningNotification
 import platform.UIKit.UIImage
 import platform.darwin.dispatch_async
@@ -260,7 +265,25 @@ class LayersRenderingTest {
 
     @OptIn(ExperimentalForeignApi::class)
     @Test
-    fun testDialogDrawsAfterMemoryWarningReleasedLayersView() = runUIKitInstrumentedTest {
+    fun testDialogDrawsAfterMemoryWarningReleasedLayersView() =
+        verifyDialogDrawsAfterMemoryWarningReleasedLayersView(expectHybridView = false)
+
+    @OptIn(ExperimentalForeignApi::class)
+    @Test
+    fun testDialogDrawsAfterMemoryWarningReleasedHybridLayersView() {
+        val previousMode = metalRenderingModeOverride
+        metalRenderingModeOverride = MetalRenderingMode.Hybrid
+        try {
+            verifyDialogDrawsAfterMemoryWarningReleasedLayersView(expectHybridView = true)
+        } finally {
+            metalRenderingModeOverride = previousMode
+        }
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    private fun verifyDialogDrawsAfterMemoryWarningReleasedLayersView(
+        expectHybridView: Boolean,
+    ) = runUIKitInstrumentedTest {
         var showDialog by mutableStateOf(true)
 
         setContent {
@@ -280,27 +303,69 @@ class LayersRenderingTest {
         }
         waitForIdle()
 
-        val metalLayer =
-            appDelegate.findLayersViewController().metalView.view.layer as CMPMetalLayer
-        val drawablesGeneration = metalLayer.drawablesGeneration
+        val metalView = appDelegate.findLayersViewController().metalView
+        val metalLayer = metalView.view.layer
+        if (metalLayer is CMPMetalLayer && !expectHybridView) {
+            val drawablesGeneration = metalLayer.drawablesGeneration
 
-        showDialog = false
-        waitUntil("Layers view should drain its drawables") {
-            metalLayer.drawablesGeneration > drawablesGeneration
+            showDialog = false
+            waitUntil("Layers view should drain its drawables") {
+                metalLayer.drawablesGeneration > drawablesGeneration
+            }
+
+            val drainedGeneration = metalLayer.drawablesGeneration
+            NSNotificationCenter.defaultCenter.postNotificationName(
+                UIApplicationDidReceiveMemoryWarningNotification,
+                `object` = null
+            )
+            assertTrue(
+                metalLayer.drawablesGeneration > drainedGeneration,
+                "Layers view should release its rendering resources on a memory warning"
+            )
+        } else {
+            val hybridView = metalView.view as? HybridMetalView
+            if (expectHybridView) {
+                assertNotNull(hybridView, "Expected HybridMetalView when Hybrid mode is active")
+            }
+            if (hybridView != null) {
+                val redrawer = hybridView.redrawer
+                assertTrue(redrawer.hasGpuContext, "Visible dialog should have a GPU context")
+                val initialReleases = redrawer.resourceReleaseCount
+
+                showDialog = false
+                waitUntil("Layers view should detach from window") {
+                    hybridView.window == null
+                }
+
+                NSNotificationCenter.defaultCenter.postNotificationName(
+                    UIApplicationDidReceiveMemoryWarningNotification,
+                    `object` = null
+                )
+                assertTrue(
+                    redrawer.resourceReleaseCount > initialReleases && !redrawer.hasGpuContext,
+                    "Layers view should release its rendering resources on a memory warning"
+                )
+                (hybridView.layer as CAMetalLayer).drawableSize.useContents {
+                    assertTrue(
+                        width <= 1.0 && height <= 1.0,
+                        "Off-window memory warning should shrink CAMetalLayer drawableSize to <=1x1, got ${width}x${height}"
+                    )
+                }
+            } else {
+                showDialog = false
+                waitForIdle()
+                NSNotificationCenter.defaultCenter.postNotificationName(
+                    UIApplicationDidReceiveMemoryWarningNotification,
+                    `object` = null
+                )
+            }
         }
-
-        val drainedGeneration = metalLayer.drawablesGeneration
-        NSNotificationCenter.defaultCenter.postNotificationName(
-            UIApplicationDidReceiveMemoryWarningNotification,
-            `object` = null
-        )
-        assertTrue(
-            metalLayer.drawablesGeneration > drainedGeneration,
-            "Layers view should release its rendering resources on a memory warning"
-        )
 
         showDialog = true
         waitForIdle()
+        (metalView.view as? HybridMetalView)?.let { hybridView ->
+            assertTrue(hybridView.redrawer.hasGpuContext, "Reopened dialog should recreate GPU context")
+        }
         assertNotNull(captureScreenshot()).forEachSampledPixel(
             maxSamples = FullScreenSamples
         ) { x, y, actualColor ->

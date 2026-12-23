@@ -27,6 +27,7 @@ import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.viewinterop.InteropSyncTransaction
 import androidx.compose.ui.window.ComposeContainerView
 import androidx.compose.ui.window.DisplayLinkListener
+import androidx.compose.ui.window.HybridMetalRedrawer
 import androidx.compose.ui.window.MetalView
 import androidx.compose.ui.window.MetalViewHolder
 import androidx.compose.ui.window.onDraw
@@ -61,6 +62,9 @@ internal class ComposeLayersViewController(
     private var hasViewAppeared = false
 
     val metalView: MetalViewHolder = MetalView(
+        needsInteropSync = {
+            removedLayersTransactions.isNotEmpty() || layers.any { it.needsInteropSync }
+        },
         retrieveInteropTransaction = ::retrieveAndMergeInteropTransactions,
         useSeparateRenderThreadWhenPossible = useSeparateRenderThreadWhenPossible,
         draw = ::draw,
@@ -81,6 +85,7 @@ internal class ComposeLayersViewController(
                 metalView.redrawer.onDraw(
                     needsSynchronousDraw = needsSynchronousDraw,
                     needsDraw = needsLayerStackDraw || needsComposeSceneDraw(),
+                    hasNewDrawInvalidation = needsLayerStackDraw || hasPendingSceneDraw(),
                     retrievePendingViewUpdatesInteropTransaction =
                         ::retrieveAndMergePendingViewUpdatesInteropTransactions,
                 )
@@ -210,6 +215,9 @@ internal class ComposeLayersViewController(
         return iteratingView
     }
 
+    private val isHybridRendering: Boolean
+        get() = metalView.redrawer is HybridMetalRedrawer
+
     private fun show() {
         hide()
 
@@ -218,6 +226,9 @@ internal class ComposeLayersViewController(
             if (view.superview != transitionView) {
                 transitionView.embedSubview(view)
                 transitionView.layoutIfNeeded()
+                if (isHybridRendering) {
+                    composeContainerView.setNeedsSynchronousDraw()
+                }
             }
         }
         // When a view controller is presented from this view controller, UIKit moves its view
@@ -296,7 +307,9 @@ internal class ComposeLayersViewController(
             transaction.performTransaction()
         } else {
             // It wasn't the last layer, pending transactions should be added to the list
-            removedLayersTransactions.add(transaction)
+            if (!isHybridRendering || transaction.hasPendingActions) {
+                removedLayersTransactions.add(transaction)
+            }
 
             invalidateLayerStackDraw()
         }
@@ -342,17 +355,28 @@ internal class ComposeLayersViewController(
         val removedLayersTransactionsCopy = removedLayersTransactions.toList()
         removedLayersTransactions.clear()
 
-        val transactions = this.layers.map {
+        val activeTransactions = this.layers.map {
             it.retrieveInteropTransaction()
-        } + removedLayersTransactionsCopy
-        return InteropSyncTransaction.merge(
-            transactions = transactions
-        )
+        }
+        val allTransactions = activeTransactions + removedLayersTransactionsCopy
+        if (!isHybridRendering) {
+            return InteropSyncTransaction.merge(
+                transactions = allTransactions
+            )
+        }
+        return object : InteropSyncTransaction {
+            override val hasPendingActions = allTransactions.any { it.hasPendingActions }
+            override val isInteropActive = activeTransactions.any { it.isInteropActive }
+
+            override fun performTransaction() {
+                allTransactions.fastForEach { it.performTransaction() }
+            }
+        }
     }
 
     private fun retrieveAndMergePendingViewUpdatesInteropTransactions(): InteropSyncTransaction {
         // A view-update-only transaction cannot bypass actions belonging to a removed layer.
-        if (removedLayersTransactions.any { it.hasPendingActions }) {
+        if (isHybridRendering && removedLayersTransactions.any { it.hasPendingActions }) {
             return InteropSyncTransaction.Empty
         }
 
@@ -367,6 +391,13 @@ internal class ComposeLayersViewController(
     private fun invalidateLayerStackDraw() {
         needsLayerStackDraw = true
         invalidateDraw()
+    }
+
+    private fun hasPendingSceneDraw(): Boolean {
+        layersCache.withCopy { layers ->
+            return layers.any { it.hasPendingSceneDraw }
+        }
+        return false
     }
 
     private fun needsComposeSceneDraw(): Boolean {

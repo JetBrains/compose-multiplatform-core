@@ -195,9 +195,12 @@ internal class IosComposeSceneLayer(
 
     fun retrievePendingViewUpdatesInteropTransaction() = mediator.retrievePendingViewUpdatesInteropTransaction()
 
+    val hasPendingSceneDraw: Boolean get() = mediator.hasPendingSceneDraw
+
     val needsComposeSceneDraw: Boolean get() = mediator.needsComposeSceneDraw
 
     val hasInteropViews: Boolean get() = mediator.hasInteropViews
+    val needsInteropSync: Boolean get() = mediator.needsInteropSync
 
     fun prepareAndGetSizeTransitionAnimation(withProgress: suspend ((Float) -> Unit) -> Unit) =
         mediator.prepareAndGetSizeTransitionAnimation(withProgress)

@@ -25,6 +25,7 @@ import org.jetbrains.skia.Color
 import platform.CoreGraphics.CGRectIsEmpty
 import platform.CoreGraphics.CGRectZero
 import platform.CoreGraphics.CGSizeMake
+import platform.Foundation.NSProcessInfo
 import platform.Metal.MTLCreateSystemDefaultDevice
 import platform.Metal.MTLDeviceProtocol
 import platform.Metal.MTLPixelFormatBGRA8Unorm
@@ -46,14 +47,44 @@ internal sealed interface MetalViewHolder {
     fun dispose()
 }
 
+internal enum class MetalRenderingMode {
+    Surface,
+    Hybrid,
+    Legacy,
+}
+
+internal var metalRenderingModeOverride: MetalRenderingMode? = null
+
+private val environmentMetalRenderingMode: MetalRenderingMode? by lazy {
+    when (NSProcessInfo.processInfo.environment["CMP_METAL_MODE"]?.toString()?.lowercase()) {
+        "surface" -> MetalRenderingMode.Surface
+        "hybrid" -> MetalRenderingMode.Hybrid
+        "legacy" -> MetalRenderingMode.Legacy
+        else -> null
+    }
+}
+
+private fun resolveMetalRenderingMode(
+    useSeparateRenderThreadWhenPossible: Boolean,
+): MetalRenderingMode {
+    val requested =
+        metalRenderingModeOverride ?: environmentMetalRenderingMode ?: MetalRenderingMode.Surface
+    return if (useSeparateRenderThreadWhenPossible) {
+        requested
+    } else {
+        MetalRenderingMode.Legacy
+    }
+}
+
 internal fun MetalView(
+    needsInteropSync: () -> Boolean,
     retrieveInteropTransaction: () -> InteropSyncTransaction,
     useSeparateRenderThreadWhenPossible: Boolean,
     draw: (Canvas) -> Unit,
-): MetalViewHolder = if (useSeparateRenderThreadWhenPossible) {
-    SurfaceMetalView(retrieveInteropTransaction, draw).holder
-} else {
-    LegacyMetalView(retrieveInteropTransaction, draw).holder
+): MetalViewHolder = when (resolveMetalRenderingMode(useSeparateRenderThreadWhenPossible)) {
+    MetalRenderingMode.Surface -> SurfaceMetalView(retrieveInteropTransaction, draw).holder
+    MetalRenderingMode.Hybrid -> HybridMetalView(retrieveInteropTransaction, needsInteropSync, draw).holder
+    MetalRenderingMode.Legacy -> LegacyMetalView(retrieveInteropTransaction, draw).holder
 }
 
 // https://youtrack.jetbrains.com/issue/CMP-9722

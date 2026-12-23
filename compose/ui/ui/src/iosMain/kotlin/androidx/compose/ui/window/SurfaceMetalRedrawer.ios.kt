@@ -39,7 +39,6 @@ import platform.Foundation.NSLock
 import platform.Foundation.NSThread
 import platform.IOSurface.IOSurfaceGetHeight
 import platform.IOSurface.IOSurfaceGetWidth
-import platform.Metal.MTLCommandQueueProtocol
 import platform.Metal.MTLDeviceProtocol
 import platform.darwin.DISPATCH_TIME_NOW
 import platform.darwin.NSEC_PER_SEC
@@ -65,7 +64,7 @@ internal class SurfaceMetalRedrawer(
 ): MetalRedrawer {
     private val device = metalLayer.device as? MTLDeviceProtocol
         ?: throw IllegalStateException("MetalRedrawer requires MTLDevice")
-    private val queue = getCachedCommandQueue(device)
+    private val queue = CachedMetalCommandQueue.acquire(device)
     // Created for the first frame, and again after releaseRenderingResources closed it.
     @OptIn(ExperimentalSkikoApi::class)
     private var context: GpuContext? = null
@@ -171,7 +170,7 @@ internal class SurfaceMetalRedrawer(
 
         draw = { _ -> }
 
-        releaseCachedCommandQueue(queue)
+        CachedMetalCommandQueue.release(queue)
 
         awaitRenderingQueueTasksCompletion()
         disposeDrawableAssociatedResources(null)
@@ -444,50 +443,6 @@ internal class SurfaceMetalRedrawer(
         }
     }
 
-    private companion object {
-        private class CachedCommandQueue(
-            val queue: MTLCommandQueueProtocol,
-            var refCount: Int = 1
-        )
-
-        /**
-         * Cached command queue record. Assumed to be associated with default MTLDevice.
-         */
-        private var cachedCommandQueue: CachedCommandQueue? = null
-
-        /**
-         * Get an existing command queue associated with the device or create a new one and cache it.
-         * Assumed to be run on the main thread.
-         */
-        private fun getCachedCommandQueue(device: MTLDeviceProtocol): MTLCommandQueueProtocol {
-            check(NSThread.isMainThread) { "getCachedCommandQueue() must be called on main thread" }
-            val cached = cachedCommandQueue
-            if (cached != null) {
-                cached.refCount++
-                return cached.queue
-            } else {
-                val queue = device.newCommandQueue() ?: throw IllegalStateException("MTLDevice.newCommandQueue() returned null")
-                cachedCommandQueue = CachedCommandQueue(queue)
-                return queue
-            }
-        }
-
-        /**
-         * Release the cached command queue. Release the cache if refCount reaches 0.
-         * Assumed to be run on the main thread.
-         */
-        private fun releaseCachedCommandQueue(queue: MTLCommandQueueProtocol) {
-            check(NSThread.isMainThread) { "releaseCachedCommandQueue() must be called on main thread" }
-            val cached = cachedCommandQueue ?: return
-            if (cached.queue == queue) {
-                cached.refCount--
-                if (cached.refCount == 0) {
-                    cachedCommandQueue = null
-                }
-            }
-        }
-    }
-
     /**
      * A ring-buffer queue that preserves the order of [InteropSyncTransaction.performTransaction]
      * calls relative to the draw order, even when GPU frames are presented out of order or dropped.
@@ -526,15 +481,5 @@ internal class SurfaceMetalRedrawer(
                 scheduledInteropSyncTransactions[arrayIndex] = null
             }
         }
-    }
-}
-
-private inline fun <T> NSLock.doLocked(block: () -> T): T {
-    lock()
-
-    try {
-        return block()
-    } finally {
-        unlock()
     }
 }
