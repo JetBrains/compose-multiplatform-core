@@ -334,6 +334,7 @@ internal class ComposeSceneMediator(
         }
 
     val hasInteropViews: Boolean get() = interopContainer.hasInteropViews
+    val needsInteropSync: Boolean get() = hasInteropViews || interopContainer.hasPendingUpdates
 
     /**
      * Primary view to handle user input.
@@ -790,6 +791,9 @@ internal class ComposeSceneMediator(
         didDrawSinceDisplayLink = true
         scene.draw(canvas)
     }
+
+    val hasPendingSceneDraw: Boolean
+        get() = scene.hasPendingDraw
 
     val needsComposeSceneDraw: Boolean
         get() = scene.hasPendingDraw || interopContainer.hasPendingFrameSynchronizedUpdates

@@ -41,7 +41,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// Retrieves the next drawable object from the associated Metal layer.
 /// @return A raw pointer to the next drawable object, ownership is transferred to the caller.
-- (void * CMP_OWNED)nextDrawable;
+- (void * _Nullable CMP_OWNED)nextDrawable;
 
 /// Releases a drawable object, indicating that it is no longer in use by the caller.
 /// @param drawablePtr A raw pointer to the drawable to be released, indicating transfer of ownership back to the handler.
@@ -51,6 +51,12 @@ NS_ASSUME_NONNULL_BEGIN
 /// @param drawablePtr A raw pointer to the drawable from which to get the texture.
 /// @return A raw pointer to the texture of the drawable, ownership is not transferred.
 - (void * CMP_BORROWED)drawableTexture:(void * CMP_BORROWED)drawablePtr;
+
+/// Returns the width of the drawable's Metal texture in pixels.
+- (NSUInteger)drawableTextureWidth:(void * CMP_BORROWED)drawablePtr;
+
+/// Returns the height of the drawable's Metal texture in pixels.
+- (NSUInteger)drawableTextureHeight:(void * CMP_BORROWED)drawablePtr;
 
 /// Presents a drawable to the screen immediately.
 /// @param drawablePtr A raw pointer to the drawable to be presented, indicating transfer of ownership.

@@ -28,7 +28,7 @@
     return self;
 }
 
-- (void * CMP_OWNED)nextDrawable {
+- (void * _Nullable CMP_OWNED)nextDrawable {
     id <CAMetalDrawable> drawable = [_metalLayer nextDrawable];
     
     if (drawable) {
@@ -53,6 +53,20 @@
     id <MTLTexture> texture = drawable.texture;    
     void *texturePtr = (__bridge void *)texture;
     return texturePtr;
+}
+
+- (NSUInteger)drawableTextureWidth:(void * CMP_BORROWED)drawablePtr {
+    assert(drawablePtr != NULL);
+
+    id <CAMetalDrawable> drawable = (__bridge id <CAMetalDrawable>)drawablePtr;
+    return drawable.texture.width;
+}
+
+- (NSUInteger)drawableTextureHeight:(void * CMP_BORROWED)drawablePtr {
+    assert(drawablePtr != NULL);
+
+    id <CAMetalDrawable> drawable = (__bridge id <CAMetalDrawable>)drawablePtr;
+    return drawable.texture.height;
 }
 
 - (void)presentDrawable:(void * CMP_CONSUMED)drawablePtr {
