@@ -393,6 +393,39 @@ class TextFieldKeyEventTest {
         )
 
     @Test
+    fun textField_numPadDelete() =
+        singleKeyStrokeTest(
+            initSelection = TextRange(1),
+            key = Key.NumPadDelete,
+            expectedText = "Hllo",
+            expectedSelection = TextRange(1),
+        )
+
+    @Test
+    fun textField_ctrlNumPadDelete_nonMacOs() =
+        // delete-next-word
+        singleKeyStrokeTest(
+            keyMappings = listOf(NonMacOsKeyMapping, WindowsKeyMapping),
+            initText = "zyx xyz aaa",
+            initSelection = TextRange(3),
+            keys = Key.CtrlLeft + Key.NumPadDelete,
+            expectedText = "zyx aaa",
+            expectedSelection = TextRange(3),
+        )
+
+    @Test
+    fun textField_altNumPadDelete_nonMacOs() =
+        // delete-to-line-end
+        singleKeyStrokeTest(
+            keyMappings = listOf(NonMacOsKeyMapping, WindowsKeyMapping),
+            initText = "zyx xyz\naaa",
+            initSelection = TextRange(3),
+            keys = Key.AltLeft + Key.NumPadDelete,
+            expectedText = "zyx\naaa",
+            expectedSelection = TextRange(3),
+        )
+
+    @Test
     fun textField_shiftDelete_macOs() =
         singleKeyStrokeTest(
             keyMappings = listOf(MacOsKeyMapping),

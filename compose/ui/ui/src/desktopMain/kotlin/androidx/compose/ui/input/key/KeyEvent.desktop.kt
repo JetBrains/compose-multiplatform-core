@@ -25,14 +25,35 @@ import java.awt.event.KeyEvent.KEY_LOCATION_STANDARD
 import java.awt.event.KeyEvent.KEY_LOCATION_UNKNOWN
 import java.awt.event.KeyEvent.KEY_PRESSED
 import java.awt.event.KeyEvent.KEY_RELEASED
+import java.awt.event.KeyEvent.VK_DOWN
+import java.awt.event.KeyEvent.VK_KP_DOWN
+import java.awt.event.KeyEvent.VK_KP_LEFT
+import java.awt.event.KeyEvent.VK_KP_RIGHT
+import java.awt.event.KeyEvent.VK_KP_UP
+import java.awt.event.KeyEvent.VK_LEFT
+import java.awt.event.KeyEvent.VK_RIGHT
+import java.awt.event.KeyEvent.VK_UP
 
 private val java.awt.event.KeyEvent.keyLocationForCompose get() =
     if (keyLocation == KEY_LOCATION_UNKNOWN) KEY_LOCATION_STANDARD else keyLocation
 
+/**
+ * When Num Lock is off, AWT reports the numpad arrows as `VK_KP_*` on Linux, but as the regular
+ * arrow key codes on Windows. Use the latter everywhere, to match [Key.NumPadDirectionUp] etc.
+ */
+private val java.awt.event.KeyEvent.keyCodeForCompose get() =
+    when (keyCode) {
+        VK_KP_UP -> VK_UP
+        VK_KP_DOWN -> VK_DOWN
+        VK_KP_LEFT -> VK_LEFT
+        VK_KP_RIGHT -> VK_RIGHT
+        else -> keyCode
+    }
+
 internal fun java.awt.event.KeyEvent.toComposeEvent() = KeyEvent(
     nativeKeyEvent = InternalKeyEvent(
         key = Key(
-            nativeKeyCode = keyCode,
+            nativeKeyCode = keyCodeForCompose,
             nativeKeyLocation = keyLocationForCompose
         ),
         type = when (id) {
