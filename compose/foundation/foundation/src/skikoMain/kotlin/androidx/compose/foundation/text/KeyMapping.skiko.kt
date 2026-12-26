@@ -37,6 +37,15 @@ internal object DefaultSkikoKeyMapping : KeyMapping {
                     else -> null
                 }
             }
+            // Same as Key.Delete in defaultKeyMapping, which doesn't handle NumPadDelete
+            Key.NumPadDelete -> {
+                when (event.modifiers) {
+                    KeyModifiers.None -> KeyCommand.DELETE_NEXT_CHAR
+                    KeyModifiers.Ctrl -> KeyCommand.DELETE_NEXT_WORD
+                    KeyModifiers.Alt -> KeyCommand.DELETE_TO_LINE_END
+                    else -> null
+                }
+            }
             else -> null
         } ?: defaultKeyMapping.map(event)
     }

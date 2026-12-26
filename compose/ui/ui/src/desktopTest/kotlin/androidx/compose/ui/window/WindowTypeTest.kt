@@ -25,6 +25,7 @@ import androidx.compose.ui.sendKeyEvent
 import androidx.compose.ui.sendKeyTypedEvent
 import androidx.compose.ui.sendPressAndReleaseKeyEvents
 import androidx.compose.ui.text.TextRange
+import java.awt.Window
 import java.awt.event.KeyEvent
 import java.awt.event.KeyEvent.KEY_PRESSED
 import java.awt.event.KeyEvent.KEY_RELEASED
@@ -928,4 +929,56 @@ class WindowTypeTest : BaseWindowTextFieldTest() {
 
         assertStateEquals("abcㅂ", selection = TextRange(4, 4), composition = TextRange(3, 4))
     }
+
+    @Theory
+    internal fun `keypad arrows with Num Lock off (Linux)`(
+        textFieldKind: TextFieldKind<*>
+    ) = runTextFieldTest(
+        textFieldKind = textFieldKind,
+        name = "Keypad arrows with Num Lock off, Linux",
+        initialText = "abc",
+        initialSelection = TextRange(3)
+    ) {
+        window.sendKeypadKey(KeyEvent.VK_KP_LEFT)
+        assertStateEquals("abc", selection = TextRange(2), composition = null)
+
+        window.sendKeypadKey(KeyEvent.VK_KP_UP)
+        assertStateEquals("abc", selection = TextRange(0), composition = null)
+
+        window.sendKeypadKey(KeyEvent.VK_KP_RIGHT)
+        assertStateEquals("abc", selection = TextRange(1), composition = null)
+
+        window.sendKeypadKey(KeyEvent.VK_KP_DOWN)
+        assertStateEquals("abc", selection = TextRange(3), composition = null)
+
+        window.sendKeypadKey(KeyEvent.VK_KP_LEFT, modifiers = KeyEvent.SHIFT_DOWN_MASK)
+        assertStateEquals("abc", selection = TextRange(3, 2), composition = null)
+    }
+
+    @Theory
+    internal fun `keypad Delete with Num Lock off`(
+        textFieldKind: TextFieldKind<*>
+    ) = runTextFieldTest(
+        textFieldKind = textFieldKind,
+        name = "Keypad Delete with Num Lock off",
+        initialText = "abc",
+        initialSelection = TextRange(1)
+    ) {
+        window.sendKeyEvent(
+            KeyEvent.VK_DELETE, Char(127), KEY_PRESSED, KeyEvent.KEY_LOCATION_NUMPAD
+        )
+        window.sendKeyTypedEvent(Char(127))
+        window.sendKeyEvent(
+            KeyEvent.VK_DELETE, Char(127), KEY_RELEASED, KeyEvent.KEY_LOCATION_NUMPAD
+        )
+        assertStateEquals("ac", selection = TextRange(1), composition = null)
+    }
+
+    private fun Window.sendKeypadKey(code: Int, modifiers: Int = 0) =
+        sendPressAndReleaseKeyEvents(
+            code = code,
+            char = KeyEvent.CHAR_UNDEFINED,
+            location = KeyEvent.KEY_LOCATION_NUMPAD,
+            modifiers = modifiers
+        )
 }
