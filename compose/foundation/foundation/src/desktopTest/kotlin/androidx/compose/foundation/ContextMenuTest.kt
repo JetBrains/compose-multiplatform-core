@@ -371,7 +371,14 @@ class ContextMenuTest {
 
     // https://youtrack.jetbrains.com/issue/CMP-10043
     @Test
-    fun `press up and down in context menu`() = runComposeUiTest {
+    fun `press up and down in context menu`() =
+        pressUpAndDownInContextMenu(up = Key.DirectionUp, down = Key.DirectionDown)
+
+    @Test
+    fun `press numpad up and down in context menu`() =
+        pressUpAndDownInContextMenu(up = Key.NumPadDirectionUp, down = Key.NumPadDirectionDown)
+
+    private fun pressUpAndDownInContextMenu(up: Key, down: Key) = runComposeUiTest {
         var clickedItem: String? = null
         setContent {
             val state = remember { ContextMenuState() }
@@ -398,24 +405,24 @@ class ContextMenuTest {
         showContextMenu()
         onNodeWithText("Item 1").assertExists()
         onNode(isPopup()).performKeyInput {
-            pressKey(Key.DirectionDown)
+            pressKey(down)
             pressKey(Key.Enter)
         }
         assertEquals("Item 1", clickedItem)
 
         showContextMenu()
         onNode(isPopup()).performKeyInput {
-            pressKey(Key.DirectionDown)
-            pressKey(Key.DirectionDown)
+            pressKey(down)
+            pressKey(down)
             pressKey(Key.Enter)
         }
         assertEquals("Item 2", clickedItem)
 
         showContextMenu()
         onNode(isPopup()).performKeyInput {
-            pressKey(Key.DirectionDown)
-            pressKey(Key.DirectionDown)
-            pressKey(Key.DirectionUp)
+            pressKey(down)
+            pressKey(down)
+            pressKey(up)
             pressKey(Key.Enter)
         }
         assertEquals("Item 1", clickedItem)
