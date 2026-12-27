@@ -37,7 +37,7 @@ internal actual fun AnnotatedString.transform(
     var resultStr = ""
     val offsetMap = mutableMapOf(0 to 0)
     transitions.sort()
-    transitions.windowed(size = 2) { (start, end) ->
+    val _ = transitions.windowed(size = 2) { (start, end) ->
         resultStr += transform(text, start, end)
         offsetMap.put(end, resultStr.length)
     }

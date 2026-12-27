@@ -88,6 +88,8 @@ import org.jetbrains.skiko.SkiaLayerAnalytics
  * @param savedState The saved state to restore the UI state from a previous instance.
  * @param layerType The type of layer used for Popup/Dialog.
  * @param renderSettings The settings for rendering.
+ * @param onHasInteropViewsChanged Called on the AWT EDT when the first interop view is added to
+ * [container], or the last one is removed from it.
  */
 internal class ComposeContainer(
     val container: JLayeredPane,
@@ -102,6 +104,7 @@ internal class ComposeContainer(
     private val layerType: LayerType = ComposeFeatureFlags.layerType.value,
     private val renderSettings: RenderSettings = RenderSettings.SkiaSurface(),
     coroutineContext: CoroutineContext = EmptyCoroutineContext,
+    onHasInteropViewsChanged: (hasInteropViews: Boolean) -> Unit = {},
 ) : WindowFocusListener,
     WindowListener {
     // Register before any property initializer below (e.g. [mediator]) touches the Skiko backend,
@@ -163,6 +166,7 @@ internal class ComposeContainer(
         coroutineContext = this.coroutineContext,
         skiaLayerComponentFactory = ::createSkiaLayerComponent,
         composeSceneFactory = ::createComposeScene,
+        onHasInteropViewsChanged = onHasInteropViewsChanged,
     )
 
     /**

@@ -387,7 +387,7 @@ class TextFieldTransformationTest {
                 it.config.getOrNull(SemanticsActions.GetTextLayoutResult) != null
         } ?: error("No focused text field")
         val results = mutableListOf<TextLayoutResult>()
-        node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
+        val _ = node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
         val layout = results.firstOrNull() ?: error("No text layout result")
         return layout to node.positionInWindow
     }

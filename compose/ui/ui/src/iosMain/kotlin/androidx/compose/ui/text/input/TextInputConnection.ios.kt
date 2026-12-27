@@ -260,16 +260,18 @@ internal abstract class TextInputConnection(
         } ?: false
 
     private fun runImeActionIfRequired(): Boolean {
-        val imeAction = currentRequest?.imeOptions?.imeAction ?: return false
+        val imeOptions = currentRequest?.imeOptions ?: return false
+        val imeAction = imeOptions.imeAction
         val imeActionHandler = currentRequest?.onImeAction ?: return false
         if (!imeActionRequired()) {
             return false
         }
         if (!_tempImeActionIsCalledWithHardwareReturnKey) {
-            if (imeAction == ImeAction.Default) {
-                imeActionHandler(ImeAction.Done)
-            } else {
-                imeActionHandler(imeAction)
+            val performedImeAction =
+                if (imeAction == ImeAction.Default) ImeAction.Done else imeAction
+            imeActionHandler(performedImeAction)
+            if (imeOptions.singleLine && shouldReleaseFocusAfterImeAction(performedImeAction)) {
+                focusManager()?.releaseFocus()
             }
         }
         if (_tempHardwareReturnKeyPressed) {
@@ -277,6 +279,15 @@ internal abstract class TextInputConnection(
         }
         return true
     }
+
+    private fun shouldReleaseFocusAfterImeAction(imeAction: ImeAction): Boolean =
+        when (imeAction) {
+            ImeAction.Go,
+            ImeAction.Search,
+            ImeAction.Send,
+            ImeAction.Done -> true
+            else -> false
+        }
 
     /**
      * Returns true if there is a focused view in the window hierarchy that is an external text

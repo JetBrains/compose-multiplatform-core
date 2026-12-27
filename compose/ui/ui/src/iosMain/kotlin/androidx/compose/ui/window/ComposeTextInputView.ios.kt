@@ -508,11 +508,20 @@ internal class ComposeTextInputView(
 
     fun hideTextMenu() = this.hideEditMenu()
 
+    var onEditMenuHidden: (() -> Unit)? = null
+
+    override fun editMenuHidden() {
+        onEditMenuHidden?.invoke()
+    }
+
     fun isTextMenuShown() = isEditMenuShown
 
     fun isTextMenuTransitioning() = isEditMenuTransitioning
 
-    private val _tokenizer = TextInputStringTokenizer(textInput = this) {
+    private val _tokenizer = TextInputStringTokenizer(
+        textInput = this,
+        isSecureTextEntry = { isSecureTextEntry() },
+    ) {
         input.textInRange(TextRange(0, input.endOfDocument()))
     }
     override fun tokenizer(): UITextInputTokenizerProtocol = _tokenizer

@@ -20,17 +20,11 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.objcPtr
-import org.jetbrains.skia.BackendRenderTarget
-import org.jetbrains.skia.ColorSpace
-import org.jetbrains.skia.DirectContext
-import org.jetbrains.skia.PixelGeometry
 import org.jetbrains.skia.Surface
-import org.jetbrains.skia.SurfaceColorFormat
-import org.jetbrains.skia.SurfaceOrigin
-import org.jetbrains.skia.SurfaceProps
-import org.jetbrains.skia.gpu.ganesh.flushAndSubmit
-import org.jetbrains.skia.gpu.ganesh.makeFromBackendRenderTarget
+import org.jetbrains.skia.gpu.makeMetalContext
+import org.jetbrains.skia.gpu.makeMetalTexture
 import org.jetbrains.skia.impl.use
+import org.jetbrains.skiko.ExperimentalSkikoApi
 import platform.Metal.MTLCreateSystemDefaultDevice
 import platform.Metal.MTLPixelFormatBGRA8Unorm
 import platform.Metal.MTLTextureDescriptor
@@ -46,16 +40,13 @@ internal actual fun initNonJvmGraphicsContext() {
     AppleGraphicsContextConfiguration.getAppleGraphicsContext = { AppleGraphicsContext() }
 }
 
-@OptIn(ExperimentalForeignApi::class)
+@OptIn(ExperimentalForeignApi::class, ExperimentalSkikoApi::class)
 private class AppleGraphicsContext : GraphicsContext {
     private val device = MTLCreateSystemDefaultDevice() ?: throw IllegalStateException("Can't create MTLDevice")
     private val commandQueue = device.newCommandQueue() ?: throw IllegalStateException("Can't create MTLCommandQueue")
-    private val directContext = DirectContext.makeMetal(device.objcPtr(), commandQueue.objcPtr())
+    private val gpuContext = makeMetalContext(device.objcPtr(), commandQueue.objcPtr())
 
-    override suspend fun <T> withSurface(width: Int, height: Int, action: suspend (Surface) -> T): T =
-        createSurface(width, height).use { action(it) }
-
-    private fun createSurface(width: Int, height: Int): Surface {
+    override suspend fun <T> withSurface(width: Int, height: Int, action: suspend (Surface) -> T): T {
         val descriptor = MTLTextureDescriptor()
         descriptor.width = width.toULong()
         descriptor.height = height.toULong()
@@ -64,21 +55,18 @@ private class AppleGraphicsContext : GraphicsContext {
         descriptor.pixelFormat = MTLPixelFormatBGRA8Unorm
         descriptor.mipmapLevelCount = 1UL
 
-        val texture = device.newTextureWithDescriptor(descriptor) ?: throw IllegalStateException("Can't create MTLTexture")
-        val renderTarget = BackendRenderTarget.makeMetal(width, height, texture.objcPtr())
-
-        return Surface.makeFromBackendRenderTarget(
-            directContext,
-            renderTarget,
-            SurfaceOrigin.TOP_LEFT,
-            SurfaceColorFormat.BGRA_8888,
-            ColorSpace.sRGB,
-            SurfaceProps(pixelGeometry = PixelGeometry.UNKNOWN)
-        ) ?: throw IllegalStateException("Can't create Surface")
+        val mtlTexture = device.newTextureWithDescriptor(descriptor) ?: throw IllegalStateException("Can't create MTLTexture")
+        val texture = makeMetalTexture(width, height, mtlTexture.objcPtr())
+        return try {
+            val surface = gpuContext.makeSurface(texture) ?: throw IllegalStateException("Can't create Surface")
+            surface.use { action(it) }
+        } finally {
+            texture.close()
+        }
     }
 
     override fun flushAndSubmit(surface: Surface) {
-        surface.flushAndSubmit()
+        gpuContext.submit()
     }
 
     override suspend fun awaitGPUCompletion() {

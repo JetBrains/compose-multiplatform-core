@@ -204,7 +204,6 @@ class ComposeDialog : JDialog, ComposeDesktopEntryPoint {
     )
 
     private fun init() {
-        disableDoubleBuffering()  // To reduce memory use
         contentPane.add(composePanel)
     }
 

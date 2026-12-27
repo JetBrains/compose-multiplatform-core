@@ -233,7 +233,7 @@ class WindowStateTest {
         }
 
         awaitIdle()
-        assertThat(window.center() maxDistance window.screenCenter() < 250)
+        assertThat(window.center() maxDistance window.screenCenter()).isLessThan(250)
     }
 
     @Test

@@ -34,11 +34,11 @@ public actual object DefaultNavTransitions {
         { ExitTransition.None }
 
     public actual val predictivePopEnterTransition:
-        AnimatedContentTransitionScope<NavBackStackEntry>.(Int) -> EnterTransition =
+        AnimatedContentTransitionScope<NavBackStackEntry>.(swipeEdge: Int) -> EnterTransition =
         { EnterTransition.None }
 
     public actual val predictivePopExitTransition:
-        AnimatedContentTransitionScope<NavBackStackEntry>.(Int) -> ExitTransition =
+        AnimatedContentTransitionScope<NavBackStackEntry>.(swipeEdge: Int) -> ExitTransition =
         { ExitTransition.None }
 
 

@@ -61,6 +61,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 
 /** Runs platform-specific text tap gestures logic. */
@@ -95,48 +96,60 @@ internal actual suspend fun TextFieldSelectionState.detectTextFieldTapGestures(
         }
     }
 
-    pointerInputScope.detectTapAndPress(
-        onTap = { offset ->
-            val wasFocused = isWindowAndTextFieldFocused
-            requestFocus()
-            if (!wasFocused || !textFieldState.holder.isNativeTextInput) {
-                handleTap(offset, wasFocused)
-            }
-        },
-        onPress = { offset ->
-            if (!textFieldState.holder.isNativeTextInput) {
-                interactionSource?.let { interactionSource ->
-                    coroutineScope {
-                        launch {
-                            // Remove any old interactions if we didn't fire stop / cancel properly
-                            pressInteraction?.let { oldValue ->
-                                val interaction = PressInteraction.Cancel(oldValue)
-                                interactionSource.emit(interaction)
-                                pressInteraction = null
-                            }
-
-                            val press = PressInteraction.Press(offset)
-                            interactionSource.emit(press)
-                            pressInteraction = press
-                        }
-                        val success = tryAwaitRelease()
-                        pressInteraction?.let { pressInteraction ->
-                            val endInteraction =
-                                if (success) {
-                                    PressInteraction.Release(pressInteraction)
-                                } else {
-                                    PressInteraction.Cancel(pressInteraction)
-                                }
-                            interactionSource.emit(endInteraction)
-                        }
-                        pressInteraction = null
+    coroutineScope {
+        launch {
+            snapshotFlow { textFieldState.holder?.textToolbarHidden ?: false }
+                .filter { hidden -> hidden && draggingHandle == null }
+                .collect {
+                    if (derivedVisibleContentBounds != null) {
+                        updateTextToolbarState(None)
                     }
                 }
-            } else {
-                tryAwaitRelease()
-            }
         }
-    )
+
+        pointerInputScope.detectTapAndPress(
+            onTap = { offset ->
+                val wasFocused = isWindowAndTextFieldFocused
+                requestFocus()
+                if (!wasFocused || !textFieldState.holder.isNativeTextInput) {
+                    handleTap(offset, wasFocused)
+                }
+            },
+            onPress = { offset ->
+                if (!textFieldState.holder.isNativeTextInput) {
+                    interactionSource?.let { interactionSource ->
+                        coroutineScope {
+                            launch {
+                                // Remove any old interactions if we didn't fire stop / cancel properly
+                                pressInteraction?.let { oldValue ->
+                                    val interaction = PressInteraction.Cancel(oldValue)
+                                    interactionSource.emit(interaction)
+                                    pressInteraction = null
+                                }
+
+                                val press = PressInteraction.Press(offset)
+                                interactionSource.emit(press)
+                                pressInteraction = press
+                            }
+                            val success = tryAwaitRelease()
+                            pressInteraction?.let { pressInteraction ->
+                                val endInteraction =
+                                    if (success) {
+                                        PressInteraction.Release(pressInteraction)
+                                    } else {
+                                        PressInteraction.Cancel(pressInteraction)
+                                    }
+                                interactionSource.emit(endInteraction)
+                            }
+                            pressInteraction = null
+                        }
+                    }
+                } else {
+                    tryAwaitRelease()
+                }
+            }
+        )
+    }
 }
 
 // Copied from common part and added adjusting cursor position in iOS-style

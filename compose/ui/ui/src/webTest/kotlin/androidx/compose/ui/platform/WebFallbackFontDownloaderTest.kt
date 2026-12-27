@@ -293,6 +293,17 @@ class WebFallbackFontDownloaderTest : OnCanvasTests {
     }
 
     @Test
+    fun downloadedFallbackFontChangesMissingGlyphWidth() = runTest {
+        val widths = mutableSetOf<Int>()
+        // Keep the generated Noto path in the URL fragment so Karma serves the sample font.
+        createComposeWindow(configure = { fontFallbackUrl = "/sample_font.ttf#" }) {
+            BasicText("𝄞", onTextLayout = { widths += it.size.width })
+        }
+
+        awaitCondition("The sample font replaces the missing glyph") { widths.size > 1 }
+    }
+
+    @Test
     fun customFontFallbackUrlIsUsedForNotoFontDownloads() = runTest {
         val customBaseUrl = "https://fallback.example/fonts/"
         mockWindowFetch()

@@ -21,6 +21,7 @@ import java.awt.ComponentOrientation
 import java.util.Locale as JavaLocale
 
 internal actual fun createPlatformLocaleDelegate() = object : PlatformLocaleDelegate {
+    @Suppress("OVERRIDE_DEPRECATION")
     override val current: LocaleList
         get() = LocaleList(listOf(Locale(JavaLocale.getDefault())))
 }

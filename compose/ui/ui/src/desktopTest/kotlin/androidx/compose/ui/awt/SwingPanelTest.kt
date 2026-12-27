@@ -24,9 +24,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,22 +44,26 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowState
+import androidx.compose.ui.window.WindowTestScope
 import androidx.compose.ui.window.roundToDimension
 import androidx.compose.ui.window.runApplicationTest
 import java.awt.BorderLayout
 import java.awt.Dimension
 import java.awt.Graphics
 import java.awt.Point
+import java.awt.Window as AwtWindow
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
+import javax.swing.RootPaneContainer
 import javax.swing.SwingUtilities
 import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -257,5 +263,65 @@ class SwingPanelTest {
             expected = (swingElementSize * densityScale).roundToDimension(),
             actual = swingComponent.size
         )
+    }
+
+    // https://youtrack.jetbrains.com/issue/CMP-11254
+    @Test
+    fun composeWindowIsDoubleBufferedWhenItHasSwingPanel() = runApplicationTest {
+        val window = ComposeWindow()
+        try {
+            assertWindowIsDoubleBufferedOnlyWithSwingPanel(window) { content ->
+                window.setContent { content() }
+            }
+        } finally {
+            window.dispose()
+        }
+    }
+
+    // https://youtrack.jetbrains.com/issue/CMP-11254
+    @Test
+    fun composeDialogIsDoubleBufferedWhenItHasSwingPanel() = runApplicationTest {
+        val dialog = ComposeDialog()
+        try {
+            assertWindowIsDoubleBufferedOnlyWithSwingPanel(dialog) { content ->
+                dialog.setContent { content() }
+            }
+        } finally {
+            dialog.dispose()
+        }
+    }
+
+    private suspend fun <T> WindowTestScope.assertWindowIsDoubleBufferedOnlyWithSwingPanel(
+        window: T,
+        setContent: (@Composable () -> Unit) -> Unit
+    ) where T : AwtWindow, T : RootPaneContainer {
+        fun isWindowDoubleBuffered(): Boolean {
+            val isRootPaneDoubleBuffered = window.rootPane.isDoubleBuffered
+            val isContentPaneDoubleBuffered = (window.contentPane as JComponent).isDoubleBuffered
+            assertEquals(isRootPaneDoubleBuffered, isContentPaneDoubleBuffered)
+            return isRootPaneDoubleBuffered
+        }
+
+        var showSwingPanel by mutableStateOf(false)
+        window.size = Dimension(300, 300)
+        setContent {
+            if (showSwingPanel) {
+                SwingPanel(
+                    modifier = Modifier.size(100.dp),
+                    factory = { JPanel() }
+                )
+            }
+        }
+        window.isVisible = true
+        awaitIdle()
+        assertFalse(isWindowDoubleBuffered(), "Window is double-buffered without SwingPanel")
+
+        showSwingPanel = true
+        awaitIdle()
+        assertTrue(isWindowDoubleBuffered(), "Window is not double-buffered with SwingPanel")
+
+        showSwingPanel = false
+        awaitIdle()
+        assertFalse(isWindowDoubleBuffered(), "Window is double-buffered after removing SwingPanel")
     }
 }

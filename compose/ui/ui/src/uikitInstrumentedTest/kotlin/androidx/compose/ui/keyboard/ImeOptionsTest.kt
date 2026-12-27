@@ -16,6 +16,11 @@
 
 package androidx.compose.ui.keyboard
 
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.TextField
 import androidx.compose.runtime.LaunchedEffect
@@ -26,18 +31,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.platform.PlatformTextInputSession
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.UIKitInstrumentedTest
 import androidx.compose.ui.test.findAllUITextInputViews
+import androidx.compose.ui.test.findFocusedUITextInput
 import androidx.compose.ui.test.findNodeWithTag
 import androidx.compose.ui.test.runUIKitInstrumentedTest
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PlatformImeOptions
+import androidx.compose.ui.unit.dp
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -509,6 +517,103 @@ internal class ImeOptionsTest {
         assertEquals(UITextSpellCheckingType.UITextSpellCheckingTypeYes, input.spellCheckingType)
     }
 
+    @Test
+    fun testSingleLineImeActionFocusBehavior() = runUIKitInstrumentedTest(
+        params = listOf(
+            ImeAction.Unspecified to ExpectedFocusTarget.NoFocus,
+            ImeAction.None to ExpectedFocusTarget.TextField,
+            ImeAction.Default to ExpectedFocusTarget.NoFocus,
+            ImeAction.Go to ExpectedFocusTarget.NoFocus,
+            ImeAction.Search to ExpectedFocusTarget.NoFocus,
+            ImeAction.Send to ExpectedFocusTarget.NoFocus,
+            ImeAction.Previous to ExpectedFocusTarget.Previous,
+            ImeAction.Next to ExpectedFocusTarget.Next,
+            ImeAction.Done to ExpectedFocusTarget.NoFocus,
+        )
+    ) { (action, expectedTarget) ->
+        testImeActionFocusBehavior(action, singleLine = true, expectedTarget)
+    }
+
+    @Test
+    fun testMultilineImeActionFocusBehavior() = runUIKitInstrumentedTest(
+        params = listOf(
+            ImeAction.Unspecified to ExpectedFocusTarget.TextField,
+            ImeAction.None to ExpectedFocusTarget.TextField,
+            ImeAction.Default to ExpectedFocusTarget.TextField,
+            ImeAction.Go to ExpectedFocusTarget.TextField,
+            ImeAction.Search to ExpectedFocusTarget.TextField,
+            ImeAction.Send to ExpectedFocusTarget.TextField,
+            ImeAction.Previous to ExpectedFocusTarget.Previous,
+            ImeAction.Next to ExpectedFocusTarget.Next,
+            ImeAction.Done to ExpectedFocusTarget.TextField,
+        )
+    ) { (action, expectedTarget) ->
+        testImeActionFocusBehavior(action, singleLine = false, expectedTarget)
+    }
+
+    private fun UIKitInstrumentedTest.testImeActionFocusBehavior(
+        action: ImeAction,
+        singleLine: Boolean,
+        expectedTarget: ExpectedFocusTarget
+    ) {
+        val textFieldFocusRequester = FocusRequester()
+        var previousFocused = false
+        var textFieldFocused = false
+        var nextFocused = false
+
+        setContent {
+            Column {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .onFocusChanged { previousFocused = it.isFocused }
+                        .focusable()
+                )
+                BasicTextField(
+                    modifier = Modifier
+                        .focusRequester(textFieldFocusRequester)
+                        .onFocusChanged { textFieldFocused = it.isFocused },
+                    value = "",
+                    onValueChange = {},
+                    singleLine = singleLine,
+                    keyboardOptions = KeyboardOptions(imeAction = action)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .onFocusChanged { nextFocused = it.isFocused }
+                        .focusable()
+                )
+            }
+            LaunchedEffect(Unit) {
+                textFieldFocusRequester.requestFocus()
+            }
+        }
+
+        waitUntil("Text field should be focused before the $action action") {
+            textFieldFocused && !previousFocused && !nextFocused
+        }
+        val input = assertNotNull(findFirstUITextInput() as? UITextInputProtocol)
+        input.insertText("\n")
+        val lineDescription = if (singleLine) "single-line" else "multiline"
+        waitUntil("$action should focus $expectedTarget in a $lineDescription field") {
+            when (expectedTarget) {
+                ExpectedFocusTarget.TextField ->
+                    textFieldFocused && !previousFocused && !nextFocused &&
+                        findFocusedUITextInput() != null
+                ExpectedFocusTarget.NoFocus ->
+                    !textFieldFocused && !previousFocused && !nextFocused &&
+                        findFocusedUITextInput() == null
+                ExpectedFocusTarget.Previous ->
+                    !textFieldFocused && previousFocused && !nextFocused &&
+                        findFocusedUITextInput() == null
+                ExpectedFocusTarget.Next ->
+                    !textFieldFocused && !previousFocused && nextFocused &&
+                        findFocusedUITextInput() == null
+            }
+        }
+    }
+
     private fun UIKitInstrumentedTest.setContentAndFindInputView(
         keyboardOptions: KeyboardOptions
     ): UIView {
@@ -543,4 +648,11 @@ internal class ImeOptionsTest {
 
     private fun UIKitInstrumentedTest.findFirstUITextInput(): UIView? =
         findAllUITextInputViews().firstOrNull()
+}
+
+private enum class ExpectedFocusTarget {
+    TextField,
+    NoFocus,
+    Previous,
+    Next
 }
