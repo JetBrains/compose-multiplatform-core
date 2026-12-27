@@ -19,7 +19,6 @@
 package androidx.compose.foundation.text
 
 import androidx.compose.foundation.ComposeFoundationFlags
-import androidx.compose.foundation.ComposeFoundationFlags.isBasicTextFieldSizeOptimizationEnabled
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.Orientation
@@ -30,7 +29,6 @@ import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.overscroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.contextmenu.modifier.ToolbarRequesterImpl
@@ -64,12 +62,14 @@ import androidx.compose.foundation.text.selection.rememberPlatformSelectionBehav
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.computedStateOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -80,7 +80,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -95,11 +94,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
-import androidx.compose.ui.unit.constrain
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -293,11 +289,13 @@ internal fun BasicTextField(
     // Read in a restartable composable scope to make sure the resolved value is always up-to-date.
     val resolvedKeyboardOptions =
         keyboardOptions.fillUnspecifiedValuesWith(inputTransformation?.keyboardOptions)
+    val isPasswordInput = isPassword || resolvedKeyboardOptions.keyboardType.isPassword()
+    val isPasswordInputState = rememberUpdatedState(isPasswordInput)
 
     val coroutineScope = rememberCoroutineScope()
     @OptIn(ExperimentalFoundationApi::class)
     val platformSelectionBehaviors =
-        if (ComposeFoundationFlags.isSmartSelectionEnabled) {
+        if (ComposeFoundationFlags.isSmartSelectionEnabled && !isPasswordInput) {
             val resolvedLocaleList = textStyle.localeList ?: LocalLocaleList.current
             rememberPlatformSelectionBehaviors(SelectedTextType.EditableText, resolvedLocaleList)
         } else {
@@ -384,6 +382,7 @@ internal fun BasicTextField(
             readOnly = readOnly,
             isPassword = isPassword,
             showTextToolbar = textToolbarHandler,
+            platformSelectionBehaviors = platformSelectionBehaviors,
         )
     }
 
@@ -391,10 +390,7 @@ internal fun BasicTextField(
 
     val overscrollEffect = rememberTextFieldOverscrollEffect()
 
-    val handwritingEnabled =
-        !isPassword &&
-            keyboardOptions.keyboardType != KeyboardType.Password &&
-            keyboardOptions.keyboardType != KeyboardType.NumberPassword
+    val handwritingEnabled = !isPasswordInput
     val dragInputType = textFieldSelectionState.directDragGestureInitiator
     val decorationModifiers =
         modifier
@@ -451,7 +447,7 @@ internal fun BasicTextField(
                 overscrollEffect = overscrollEffect,
             )
             .pointerHoverIcon(PointerIcon.Text)
-            .addContextMenuComponents(textFieldSelectionState, coroutineScope)
+            .addContextMenuComponents(textFieldSelectionState, coroutineScope, isPasswordInputState)
             .textFieldOverlay(transformedState, keyboardOptions, interactionSource)
 
     Box(decorationModifiers, propagateMinConstraints = true) {
@@ -485,27 +481,15 @@ internal fun BasicTextField(
                     maxLines = 1
                 }
 
-                @OptIn(ExperimentalFoundationApi::class)
                 val textFieldSize =
-                    if (isBasicTextFieldSizeOptimizationEnabled) {
-                        Modifier.textFieldSize(
-                            textStyle = textStyle,
-                            singleLineHeightProvider = textLayoutState,
-                            minLines = minLines,
-                            maxLines = maxLines,
-                            useSingleLineHeightProvider = singleLine,
-                            unboundedWidth = singleLine,
-                        )
-                    } else {
-                        Modifier.heightForSingleLineField(textLayoutState)
-                            .heightInLines(
-                                textStyle = textStyle,
-                                minLines = minLines,
-                                maxLines = maxLines,
-                                softWrap = !singleLine,
-                            )
-                            .textFieldMinSize(textStyle)
-                    }
+                    Modifier.textFieldSize(
+                        textStyle = textStyle,
+                        singleLineHeightProvider = textLayoutState,
+                        minLines = minLines,
+                        maxLines = maxLines,
+                        useSingleLineHeightProvider = singleLine,
+                        unboundedWidth = singleLine,
+                    )
                 Box(
                     propagateMinConstraints = true,
                     modifier =
@@ -570,36 +554,17 @@ internal expect fun Modifier.textFieldOverlay(
 ): Modifier
 
 @OptIn(ExperimentalFoundationApi::class)
-private fun Modifier.heightForSingleLineField(textLayoutState: TextLayoutState) =
-    if (ComposeFoundationFlags.isBasicTextFieldMinSizeOptimizationEnabled) {
-        layout { measurable, constraints ->
-            val height = textLayoutState.heightForSingleLineField
-            val heightPx = height.roundToPx()
-            val wrappedConstraints =
-                constraints.constrain(
-                    Constraints(
-                        minWidth = 0,
-                        maxWidth = Constraints.Infinity,
-                        minHeight = heightPx,
-                        maxHeight = if (height == 0.dp) Constraints.Infinity else heightPx,
-                    )
-                )
-
-            val placeable = measurable.measure(wrappedConstraints)
-            layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
-        }
-    } else {
-        val height = textLayoutState.heightForSingleLineField
-        heightIn(min = height, max = if (height == 0.dp) Dp.Unspecified else height)
-    }
-
-@OptIn(ExperimentalFoundationApi::class)
 private fun Modifier.addContextMenuComponents(
     textFieldSelectionState: TextFieldSelectionState,
     coroutineScope: CoroutineScope,
+    isPassword: State<Boolean>,
 ): Modifier =
     if (ComposeFoundationFlags.isNewContextMenuEnabled)
-        addBasicTextFieldTextContextMenuComponents(textFieldSelectionState, coroutineScope)
+        addBasicTextFieldTextContextMenuComponents(
+            textFieldSelectionState,
+            coroutineScope,
+            isPassword,
+        )
     else this
 
 @Composable

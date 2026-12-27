@@ -127,7 +127,8 @@ internal class TextFieldSelectionManager(val undoManager: UndoManager? = null) {
      * Visual transformation of the text field's text. Used to check if certain toolbar options are
      * permitted. For example, 'cut' will not be available is it is password transformation.
      */
-    internal var visualTransformation: VisualTransformation = VisualTransformation.None
+    internal var visualTransformation: VisualTransformation by
+        mutableStateOf(VisualTransformation.None)
 
     /** The action to invoke when autofill is requested in text toolbar. */
     internal var requestAutofillAction: (() -> Unit)? = null
@@ -578,7 +579,10 @@ internal class TextFieldSelectionManager(val undoManager: UndoManager? = null) {
                             )
                         } ?: return@launch
                 if (
-                    newSelection != selection &&
+                    !isPassword &&
+                        this@TextFieldSelectionManager.platformSelectionBehaviors ===
+                            platformSelectionBehaviors &&
+                        newSelection != selection &&
                         value.text == text &&
                         offsetMapping === this@TextFieldSelectionManager.offsetMapping
                 ) {
@@ -800,7 +804,7 @@ internal class TextFieldSelectionManager(val undoManager: UndoManager? = null) {
                 textToolbar?.status == TextToolbarStatus.Shown
             }
 
-    private val isPassword: Boolean
+    internal val isPassword: Boolean
         get() = visualTransformation is PasswordVisualTransformation
 
     private val hasSelection: Boolean
@@ -1471,6 +1475,7 @@ internal fun calculateSelectionMagnifierCenterAndroid(
 internal expect fun Modifier.addBasicTextFieldTextContextMenuComponents(
     manager: TextFieldSelectionManager,
     coroutineScope: CoroutineScope,
+    isPassword: State<Boolean>,
 ): Modifier
 
 internal fun TextFieldSelectionManager.contextMenuBuilder(

@@ -16,6 +16,7 @@
 
 package androidx.compose.foundation.text.selection
 
+import androidx.compose.runtime.State
 import androidx.compose.ui.Modifier
 import kotlinx.coroutines.CoroutineScope
 
@@ -35,4 +36,5 @@ internal actual fun TextFieldSelectionManager.isSelectionHandleInVisibleBound(
 internal actual fun Modifier.addBasicTextFieldTextContextMenuComponents(
     manager: TextFieldSelectionManager,
     coroutineScope: CoroutineScope,
+    isPassword: State<Boolean>,
 ): Modifier = this

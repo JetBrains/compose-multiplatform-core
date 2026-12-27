@@ -118,8 +118,6 @@ import androidx.compose.ui.autofill.populateViewStructure
 import androidx.compose.ui.contentcapture.AndroidContentCaptureManager
 import androidx.compose.ui.contentcapture.ContentCaptureSessionWrapper
 import androidx.compose.ui.draganddrop.AndroidDragAndDropManager
-import androidx.compose.ui.draganddrop.ComposeDragShadowBuilder
-import androidx.compose.ui.draganddrop.DragAndDropTransferData
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusDirection.Companion.Down
 import androidx.compose.ui.focus.FocusDirection.Companion.Enter
@@ -140,17 +138,16 @@ import androidx.compose.ui.focus.toAndroidFocusDirection
 import androidx.compose.ui.focus.toFocusDirection
 import androidx.compose.ui.focus.toLayoutDirection
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.CanvasHolder
 import androidx.compose.ui.graphics.GraphicsContext
 import androidx.compose.ui.graphics.Matrix
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.setFrom
 import androidx.compose.ui.graphics.toAndroidRect
 import androidx.compose.ui.graphics.toComposeRect
+import androidx.compose.ui.graphics.withDrawPass
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.input.InputMode.Companion.Keyboard
 import androidx.compose.ui.input.InputMode.Companion.Touch
@@ -580,7 +577,7 @@ internal class AndroidComposeView(context: Context, composeViewContext: ComposeV
     override var coroutineContext: CoroutineContext =
         composeViewContext.compositionContext.effectCoroutineContext
 
-    override val dragAndDropManager = AndroidDragAndDropManager(::startDrag)
+    override val dragAndDropManager = AndroidDragAndDropManager(view = this, density = { density })
 
     @OptIn(ExperimentalComposeUiApi::class)
     override val windowInfo: WindowInfo
@@ -805,7 +802,7 @@ internal class AndroidComposeView(context: Context, composeViewContext: ComposeV
     internal val isTouchExplorationEnabled: Boolean
         get() = composeAccessibilityDelegate.isTouchExplorationEnabled
 
-    internal var contentCaptureManager =
+    internal val contentCaptureManager =
         AndroidContentCaptureManager(
             view = this,
             onContentCaptureSession = ::getContentCaptureSessionCompat,
@@ -1880,29 +1877,6 @@ internal class AndroidComposeView(context: Context, composeViewContext: ComposeV
         }
     }
 
-    private fun startDrag(
-        transferData: DragAndDropTransferData,
-        decorationSize: Size,
-        drawDragDecoration: DrawScope.() -> Unit,
-    ): Boolean {
-        val density =
-            with(context.resources) {
-                Density(density = displayMetrics.density, fontScale = configuration.fontScale)
-            }
-        val shadowBuilder =
-            ComposeDragShadowBuilder(
-                density = density,
-                decorationSize = decorationSize,
-                drawDragDecoration = drawDragDecoration,
-            )
-        return startDragAndDrop(
-            transferData.clipData,
-            shadowBuilder,
-            transferData.localState,
-            transferData.flags,
-        )
-    }
-
     private fun clearChildInvalidObservations(viewGroup: ViewGroup) {
         for (i in 0 until viewGroup.childCount) {
             val child = viewGroup.getChildAt(i)
@@ -2495,40 +2469,56 @@ internal class AndroidComposeView(context: Context, composeViewContext: ComposeV
         if (!isAttachedToWindow) {
             invalidateLayers(root)
         }
-        measureAndLayout()
-        Snapshot.notifyObjectsInitialized()
-
-        isDrawingContent = true
-        // we don't have to observe here because the root has a layer modifier
-        // that will observe all children. The AndroidComposeView has only the
-        // root, so it doesn't have to invalidate itself based on model changes.
+        // Open the draw pass before layout so layer moves during layout are flushed in this pass.
+        var contentDrawn = false
+        var handledInDraw = false
         try {
-            trace("AndroidOwner:draw") {
-                canvasHolder.drawInto(canvas) {
-                    root.draw(
-                        canvas = this,
-                        graphicsLayer = null, // the root node will provide the root graphics layer
-                    )
-                }
+            graphicsContext.withDrawPass(canvas) {
+                measureAndLayout()
+                Snapshot.notifyObjectsInitialized()
 
-                if (dirtyLayers.isNotEmpty()) {
-                    for (i in 0 until dirtyLayers.size) {
-                        val layer = dirtyLayers[i]
-                        layer.updateDisplayList()
+                isDrawingContent = true
+                // we don't have to observe here because the root has a layer modifier
+                // that will observe all children. The AndroidComposeView has only the
+                // root, so it doesn't have to invalidate itself based on model changes.
+                try {
+                    trace("AndroidOwner:draw") {
+                        canvasHolder.drawInto(canvas) {
+                            root.draw(
+                                canvas = this,
+                                graphicsLayer =
+                                    null, // the root node will provide the root graphics layer
+                            )
+                        }
+
+                        if (dirtyLayers.isNotEmpty()) {
+                            for (i in 0 until dirtyLayers.size) {
+                                val layer = dirtyLayers[i]
+                                layer.updateDisplayList()
+                            }
+                        }
+                        if (ViewLayer.shouldUseDispatchDraw) {
+                            // We must update the display list of all children using
+                            // dispatchDraw() instead of updateDisplayList(). But since we don't
+                            // want to actually draw the contents, we will clip out everything
+                            // from the canvas.
+                            canvas.withClip(0f, 0f, 0f, 0f) { super.dispatchDraw(canvas) }
+                        }
+
+                        dirtyLayers.clear()
                     }
+                    contentDrawn = true
+                } catch (t: Throwable) {
+                    handledInDraw = true
+                    throw t
+                } finally {
+                    isDrawingContent = false
                 }
-
-                if (ViewLayer.shouldUseDispatchDraw) {
-                    // We must update the display list of all children using dispatchDraw()
-                    // instead of updateDisplayList(). But since we don't want to actually draw
-                    // the contents, we will clip out everything from the canvas.
-                    canvas.withClip(0f, 0f, 0f, 0f) { super.dispatchDraw(canvas) }
-                }
-
-                dirtyLayers.clear()
-                isDrawingContent = false
             }
         } catch (t: Throwable) {
+            // Rethrow measureAndLayout exceptions unchanged; draw-phase and post-draw backdrop
+            // flush exceptions are forwarded to uncaughtExceptionHandler.
+            if (!handledInDraw && !contentDrawn) throw t
             uncaughtExceptionHandler?.onUncaughtException(t) ?: throw t
         }
 
@@ -2596,14 +2586,6 @@ internal class AndroidComposeView(context: Context, composeViewContext: ComposeV
         } else {
             onReadyForComposition = callback
         }
-    }
-
-    suspend fun boundsUpdatesAccessibilityEventLoop() {
-        composeAccessibilityDelegate.boundsUpdatesEventLoop()
-    }
-
-    suspend fun boundsUpdatesContentCaptureEventLoop() {
-        contentCaptureManager.boundsUpdatesEventLoop()
     }
 
     /** Walks the entire LayoutNode sub-hierarchy and marks all nodes as needing measurement. */

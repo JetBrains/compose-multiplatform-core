@@ -184,6 +184,9 @@ internal interface RecomposerErrorInfo {
 
 /**
  * The scheduler for performing recomposition and applying updates to one or more [Composition]s.
+ *
+ * @param effectCoroutineContext The [CoroutineContext] with which effects for the composition will
+ *   be executed in.
  */
 // RedundantVisibilityModifier suppressed because metalava picks up internal function overrides
 // if 'internal' is not explicitly specified - b/171342041
@@ -1824,7 +1827,9 @@ public class Recomposer(effectCoroutineContext: CoroutineContext) : CompositionC
             _runningRecomposers.value.mapNotNull { it.currentError }
 
         internal fun clearErrors() {
-            _runningRecomposers.value.mapNotNull { it.resetErrorState() }
+            _runningRecomposers.value.forEach {
+                val _ = it.resetErrorState()
+            }
         }
     }
 }

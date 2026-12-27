@@ -69,86 +69,114 @@ internal class SharedElementEntry(
     var userState: SharedTransitionScope.SharedContentState by mutableStateOf(userState)
 
     private var deferredTransformState: SharedMutableTransformState? = null
+    private var deferredBehavior: SharedTransitionScope.DeferredTransitionBehavior =
+        SharedTransitionScope.DeferredTransitionBehavior.FollowContainer
 
     /**
      * Whether the parent container's deferred scale/offset transformations should be applied to
      * this shared element during the deferred phase.
+     *
+     * Reads [deferredBehavior] last resolved by [activeMutableTransformState]; only valid after
+     * [activeMutableTransformState] returns non-null within the same pass (early `null` returns do
+     * not update [deferredBehavior] or its snapshot dependencies).
      */
     internal val shouldApplyContainerTransform: Boolean
         get() =
-            userState.config.deferredTransitionBehavior ==
-                SharedTransitionScope.DeferredTransitionBehavior.FollowContainer ||
+            deferredBehavior == SharedTransitionScope.DeferredTransitionBehavior.FollowContainer ||
                 !renderInOverlayDuringTransition
 
     /**
      * Whether this shared element should seek between its initial and target bounds according to
      * [MutableContentTransform.sharedElementProgress] during the deferred phase.
+     *
+     * Reads [deferredBehavior] last resolved by [activeMutableTransformState]; only valid after
+     * [activeMutableTransformState] returns non-null within the same pass (early `null` returns do
+     * not update [deferredBehavior] or its snapshot dependencies).
      */
     internal val shouldSeekDuringDeferredTransition: Boolean
         get() =
-            userState.config.deferredTransitionBehavior ==
-                SharedTransitionScope.DeferredTransitionBehavior.SeekToTarget &&
+            deferredBehavior == SharedTransitionScope.DeferredTransitionBehavior.SeekToTarget &&
                 renderInOverlayDuringTransition
 
     /**
      * Resolves the active [SharedMutableTransformState] that is currently driving the deferred
-     * transformations.
+     * transformations, and updates [deferredBehavior] accordingly.
      *
      * If the shared element does not participate in deferred transformations, this returns null.
      *
-     * During a deferred phase, we resolve the outgoing content's transformations for both shared
-     * elements (the incoming and the outgoing). Therefore, if this entry represents the incoming
-     * element, we must resolve the state from the corresponding exiting element to ensure they
-     * transform or seek perfectly in sync.
+     * During a deferred phase, we resolve the outgoing content's transformations and
+     * [SharedTransitionScope.DeferredTransitionBehavior] for both shared elements (the incoming and
+     * the outgoing) so they transform or seek in sync. While handing off from a completed deferred
+     * phase (no new deferral is active and either this container is still in handoff or the cached
+     * exiting state is handing off during an unsettled transition), the cached
+     * [deferredTransformState] and [deferredBehavior] are reused.
      */
     internal val activeMutableTransformState: SharedMutableTransformState?
         get() {
-            if (!shouldApplyContainerTransform && !shouldSeekDuringDeferredTransition) {
-                return null
-            }
-
-            var currentTransition: Transition<*>? = boundsAnimation.transition
-            var isDeferred = false
-            while (currentTransition != null) {
-                if (currentTransition is DeferredTransition<*>) {
-                    isDeferred = true
-                    break
-                }
-                currentTransition = currentTransition.parentTransition
-            }
-            if (!isDeferred) return null
+            val transition = boundsAnimation.transition
+            if (!isInDeferredTransition(transition)) return null
 
             val transformState = boundsProvider?.modifierLocalTransformState ?: return null
 
-            if (transformState.isHandoffActive && deferredTransformState != null) {
-                return deferredTransformState
-            }
-
-            val resolvedState =
-                if (isDeferredEntering()) {
-                    val exitingEntry =
+            val resolvedState: SharedMutableTransformState
+            val behavior: SharedTransitionScope.DeferredTransitionBehavior
+            val cachedState = deferredTransformState
+            val pending = transition.pendingTargetState
+            if (
+                cachedState != null &&
+                    pending == null &&
+                    !transformState.isMutating &&
+                    (transformState.isHandoffActive ||
+                        (cachedState.isHandoffActive &&
+                            transition.currentState != transition.targetState))
+            ) {
+                resolvedState = cachedState
+                behavior = deferredBehavior
+            } else {
+                val drivingEntry =
+                    if (pending == true && !transition.targetState) {
                         sharedElement.enabledEntries.fastFirstOrNull { it.isDeferredExiting() }
-                    exitingEntry?.boundsProvider?.modifierLocalTransformState ?: transformState
-                } else {
-                    transformState
-                }
-
-            if (isMutating) {
-                deferredTransformState = resolvedState
-            } else if (!transformState.isHandoffActive) {
-                // Clear the cached state once handoff is finished
-                deferredTransformState = null
+                            ?: this
+                    } else {
+                        this
+                    }
+                resolvedState =
+                    if (drivingEntry === this) {
+                        transformState
+                    } else {
+                        drivingEntry.boundsProvider?.modifierLocalTransformState ?: transformState
+                    }
+                behavior = drivingEntry.userState.config.deferredTransitionBehavior
+                deferredBehavior = behavior
+                val isMutating =
+                    resolvedState.isMutating ||
+                        (resolvedState !== transformState && transformState.isMutating)
+                deferredTransformState = if (isMutating) resolvedState else null
             }
 
-            return resolvedState
+            return if (
+                behavior == SharedTransitionScope.DeferredTransitionBehavior.Static &&
+                    renderInOverlayDuringTransition
+            ) {
+                null
+            } else {
+                resolvedState
+            }
         }
 
     /**
-     * Indicates whether the parent container is currently undergoing manual transformations during
-     * the deferred phase of a transition (e.g., during a predictive back gesture).
+     * Whether [transition] is driven by a [DeferredTransition]. Checked before reading
+     * [BoundsProvider.modifierLocalTransformState], which walks the modifier tree on every read
+     * when no ancestor provides a [SharedMutableTransformState].
      */
-    private val isMutating: Boolean
-        get() = boundsProvider?.modifierLocalTransformState?.isMutating == true
+    private fun isInDeferredTransition(transition: Transition<*>): Boolean {
+        var currentTransition: Transition<*>? = transition
+        while (currentTransition != null) {
+            if (currentTransition is DeferredTransition<*>) return true
+            currentTransition = currentTransition.parentTransition
+        }
+        return false
+    }
 
     internal var hasHandoffOccurred = false
 
@@ -202,8 +230,8 @@ internal class SharedElementEntry(
                 val parentCoords = mutableTransformState?.parentLayoutCoordinates
                 val rootCoords = sharedElement.scope.root
                 if (
-                    shouldApplyContainerTransform &&
-                        mutableTransformState?.isMutating == true &&
+                    mutableTransformState?.isMutating == true &&
+                        shouldApplyContainerTransform &&
                         parentCoords != null &&
                         parentCoords.isAttached &&
                         rootCoords.isAttached
@@ -263,13 +291,19 @@ internal class SharedElementEntry(
      * Whether this entry is the incoming entry (not visible in [target], becoming visible in
      * [pendingTarget]) during the deferred phase of a [DeferredTransition].
      */
-    fun isDeferredEntering(): Boolean = !target && pendingTarget == true
+    fun isDeferredEntering(): Boolean {
+        val transition = boundsAnimation.transition
+        return !transition.targetState && transition.pendingTargetState == true
+    }
 
     /**
      * Whether this entry is the outgoing entry (visible in [target], becoming not visible in
      * [pendingTarget]) during the deferred phase of a [DeferredTransition].
      */
-    fun isDeferredExiting(): Boolean = target && pendingTarget == false
+    fun isDeferredExiting(): Boolean {
+        val transition = boundsAnimation.transition
+        return transition.targetState && transition.pendingTargetState == false
+    }
 
     var boundsProvider: BoundsProvider? = null
 

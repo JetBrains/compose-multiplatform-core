@@ -1011,6 +1011,11 @@ public abstract interface class androidx/compose/ui/text/TextStyleScope {
 	public abstract fun setTextStyle (Landroidx/compose/ui/text/TextStyle;)V
 }
 
+public final class androidx/compose/ui/text/TextureAtlasTextKt {
+	public static final fun addText-aDItc8o (Landroidx/compose/ui/graphics/TextureAtlasScope;Landroidx/compose/ui/text/TextMeasurer;Ljava/lang/String;Landroidx/compose/ui/text/TextStyle;J)V
+	public static synthetic fun addText-aDItc8o$default (Landroidx/compose/ui/graphics/TextureAtlasScope;Landroidx/compose/ui/text/TextMeasurer;Ljava/lang/String;Landroidx/compose/ui/text/TextStyle;JILjava/lang/Object;)V
+}
+
 public abstract class androidx/compose/ui/text/TtsAnnotation : androidx/compose/ui/text/AnnotatedString$Annotation {
 	public static final field $stable I
 }

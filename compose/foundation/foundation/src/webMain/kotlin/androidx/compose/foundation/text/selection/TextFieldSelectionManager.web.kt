@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.contextmenu.builder.TextContextMenuBuild
 import androidx.compose.foundation.text.contextmenu.builder.item
 import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMenuComponents
 import androidx.compose.foundation.text.getLocalizedString
+import androidx.compose.runtime.State
 import androidx.compose.ui.Modifier
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -42,6 +43,7 @@ internal actual fun TextFieldSelectionManager.isSelectionHandleInVisibleBound(
 internal actual fun Modifier.addBasicTextFieldTextContextMenuComponents(
     manager: TextFieldSelectionManager,
     coroutineScope: CoroutineScope,
+    isPassword: State<Boolean>,
 ): Modifier = appendTextContextMenuComponents {
     fun TextContextMenuBuilderScope.textFieldItem(
         item: TextContextMenuItems,

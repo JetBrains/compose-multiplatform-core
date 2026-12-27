@@ -186,6 +186,12 @@ actual class GraphicsLayer @InternalComposeUiApi constructor(
             }
         }
 
+    // TODO(Merge) Major, Implement after merging 91bb2d3c4616b9de1b4a523d3f73e0338f4daf83
+    // Add backdrop rendering for non-Android layers; without it, backdrop effects remain ignored.
+    actual var backdropRenderEffect: RenderEffect?
+        get() = null
+        set(value) {}
+
     actual var topLeft: IntOffset = IntOffset.Zero
         set(value) {
             if (field != value) {

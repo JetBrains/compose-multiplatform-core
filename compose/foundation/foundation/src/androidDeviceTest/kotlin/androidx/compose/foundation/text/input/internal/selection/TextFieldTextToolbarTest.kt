@@ -22,6 +22,7 @@ import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.KeyEvent.ACTION_DOWN
 import android.view.View
+import androidx.compose.foundation.ComposeFoundationFlags
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.content.createClipData
@@ -35,8 +36,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.FocusedWindowTest
 import androidx.compose.foundation.text.Handle
 import androidx.compose.foundation.text.TEST_FONT_FAMILY
-import androidx.compose.foundation.text.contextmenu.test.ContextMenuFlagFlipperRunner
-import androidx.compose.foundation.text.contextmenu.test.ContextMenuFlagSuppress
 import androidx.compose.foundation.text.contextmenu.test.assertNotNull
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -92,6 +91,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
 import com.google.common.truth.Fact
 import com.google.common.truth.FailureMetadata
@@ -99,6 +99,8 @@ import com.google.common.truth.Subject
 import com.google.common.truth.Truth.assertAbout
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -109,10 +111,22 @@ import org.mockito.kotlin.verify
 
 @OptIn(ExperimentalFoundationApi::class)
 @LargeTest
-@RunWith(ContextMenuFlagFlipperRunner::class)
-@ContextMenuFlagSuppress(suppressedFlagValue = true)
+@RunWith(AndroidJUnit4::class)
 class TextFieldTextToolbarTest : FocusedWindowTest {
     @get:Rule val rule = createComposeRule()
+
+    private var previousIsNewContextMenuEnabled: Boolean = true
+
+    @Before
+    fun setUp() {
+        previousIsNewContextMenuEnabled = ComposeFoundationFlags.isNewContextMenuEnabled
+        ComposeFoundationFlags.isNewContextMenuEnabled = false
+    }
+
+    @After
+    fun tearDown() {
+        ComposeFoundationFlags.isNewContextMenuEnabled = previousIsNewContextMenuEnabled
+    }
 
     val fontSize = 10.sp
 
@@ -256,7 +270,9 @@ class TextFieldTextToolbarTest : FocusedWindowTest {
 
         with(rule.onNodeWithTag(TAG)) {
             requestFocus()
-            performSemanticsAction(SemanticsActions.SetSelection) { it(0, 5, false) }
+            performSemanticsAction(SemanticsActions.SetSelection) {
+                val _ = it(0, 5, false)
+            }
         }
 
         rule.runOnIdle {
@@ -1032,7 +1048,9 @@ class TextFieldTextToolbarTest : FocusedWindowTest {
 
         rule.runOnIdle { assertThat(textToolbar.status).isEqualTo(TextToolbarStatus.Hidden) }
 
-        rule.onNodeWithTag(TAG).performSemanticsAction(SemanticsActions.OnLongClick) { it() }
+        rule.onNodeWithTag(TAG).performSemanticsAction(SemanticsActions.OnLongClick) {
+            val _ = it()
+        }
 
         rule.runOnIdle {
             assertThat(state.selection).isEqualTo(TextRange(5))
@@ -1048,7 +1066,9 @@ class TextFieldTextToolbarTest : FocusedWindowTest {
 
         rule.runOnIdle { assertThat(textToolbar.status).isEqualTo(TextToolbarStatus.Hidden) }
 
-        rule.onNodeWithTag(TAG).performSemanticsAction(SemanticsActions.OnLongClick) { it() }
+        rule.onNodeWithTag(TAG).performSemanticsAction(SemanticsActions.OnLongClick) {
+            val _ = it()
+        }
 
         rule.runOnIdle {
             assertThat(state.selection).isEqualTo(TextRange(0, 5))
@@ -1064,7 +1084,9 @@ class TextFieldTextToolbarTest : FocusedWindowTest {
 
         rule.runOnIdle { assertThat(textToolbar.status).isEqualTo(TextToolbarStatus.Hidden) }
 
-        rule.onNodeWithTag(TAG).performSemanticsAction(SemanticsActions.OnLongClick) { it() }
+        rule.onNodeWithTag(TAG).performSemanticsAction(SemanticsActions.OnLongClick) {
+            val _ = it()
+        }
 
         rule.runOnIdle {
             assertThat(state.selection).isEqualTo(TextRange(5))
@@ -1185,6 +1207,6 @@ internal class FakeClipboard(private var clipEntry: ClipEntry?) : AndroidClipboa
 fun SemanticsNodeInteraction.performTextInputSelectionShowingToolbar(selection: TextRange) {
     requestFocus()
     performSemanticsAction(SemanticsActions.SetSelection) {
-        it(selection.min, selection.max, false)
+        val _ = it(selection.min, selection.max, false)
     }
 }

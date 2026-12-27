@@ -785,24 +785,48 @@ public final class androidx/compose/ui/draw/AlphaKt {
 	public static final fun alpha (Landroidx/compose/ui/Modifier;F)Landroidx/compose/ui/Modifier;
 }
 
+public final class androidx/compose/ui/draw/BackdropBlurKt {
+	public static final fun backdropBlur (Landroidx/compose/ui/Modifier;Lkotlin/jvm/functions/Function1;)Landroidx/compose/ui/Modifier;
+	public static final fun backdropBlur-1fqS-gw (Landroidx/compose/ui/Modifier;FFLandroidx/compose/ui/graphics/Shape;)Landroidx/compose/ui/Modifier;
+	public static synthetic fun backdropBlur-1fqS-gw$default (Landroidx/compose/ui/Modifier;FFLandroidx/compose/ui/draw/BlurredEdgeTreatment;ILjava/lang/Object;)Landroidx/compose/ui/Modifier;
+	public static final fun backdropBlur-F8QBwvs (Landroidx/compose/ui/Modifier;FLandroidx/compose/ui/graphics/Shape;)Landroidx/compose/ui/Modifier;
+	public static synthetic fun backdropBlur-F8QBwvs$default (Landroidx/compose/ui/Modifier;FLandroidx/compose/ui/draw/BlurredEdgeTreatment;ILjava/lang/Object;)Landroidx/compose/ui/Modifier;
+	public static final fun backdropBlur-d3-LrFo (Landroidx/compose/ui/Modifier;Landroidx/compose/ui/graphics/blur/BlurRadiusSpec;Landroidx/compose/ui/graphics/Shape;F)Landroidx/compose/ui/Modifier;
+	public static synthetic fun backdropBlur-d3-LrFo$default (Landroidx/compose/ui/Modifier;Landroidx/compose/ui/graphics/blur/BlurRadiusSpec;Landroidx/compose/ui/draw/BlurredEdgeTreatment;FILjava/lang/Object;)Landroidx/compose/ui/Modifier;
+}
+
+public abstract interface class androidx/compose/ui/draw/BackdropBlurScope : androidx/compose/ui/unit/Density {
+	public abstract fun getBlurRadiusSpec ()Landroidx/compose/ui/graphics/blur/BlurRadiusSpec;
+	public abstract fun getEdgeTreatment---Goahg ()Landroidx/compose/ui/graphics/Shape;
+	public abstract fun getGrainIntensity ()F
+	public abstract fun getSize-MYxV2XQ ()J
+	public abstract fun setBlurRadiusSpec (Landroidx/compose/ui/graphics/blur/BlurRadiusSpec;)V
+	public abstract fun setEdgeTreatment-JyGir4Q (Landroidx/compose/ui/graphics/Shape;)V
+	public abstract fun setGrainIntensity (F)V
+}
+
 public final class androidx/compose/ui/draw/BlurKt {
 	public static final fun blur (Landroidx/compose/ui/Modifier;Lkotlin/jvm/functions/Function1;)Landroidx/compose/ui/Modifier;
 	public static final fun blur-1fqS-gw (Landroidx/compose/ui/Modifier;FFLandroidx/compose/ui/graphics/Shape;)Landroidx/compose/ui/Modifier;
 	public static synthetic fun blur-1fqS-gw$default (Landroidx/compose/ui/Modifier;FFLandroidx/compose/ui/draw/BlurredEdgeTreatment;ILjava/lang/Object;)Landroidx/compose/ui/Modifier;
 	public static final fun blur-F8QBwvs (Landroidx/compose/ui/Modifier;FLandroidx/compose/ui/graphics/Shape;)Landroidx/compose/ui/Modifier;
 	public static synthetic fun blur-F8QBwvs$default (Landroidx/compose/ui/Modifier;FLandroidx/compose/ui/draw/BlurredEdgeTreatment;ILjava/lang/Object;)Landroidx/compose/ui/Modifier;
-	public static final fun blur-d3-LrFo (Landroidx/compose/ui/Modifier;Landroidx/compose/ui/graphics/blur/BlurRadiusSpec;Landroidx/compose/ui/graphics/Shape;F)Landroidx/compose/ui/Modifier;
+	public static final synthetic fun blur-d3-LrFo (Landroidx/compose/ui/Modifier;Landroidx/compose/ui/graphics/blur/BlurRadiusSpec;Landroidx/compose/ui/graphics/Shape;F)Landroidx/compose/ui/Modifier;
 	public static synthetic fun blur-d3-LrFo$default (Landroidx/compose/ui/Modifier;Landroidx/compose/ui/graphics/blur/BlurRadiusSpec;Landroidx/compose/ui/draw/BlurredEdgeTreatment;FILjava/lang/Object;)Landroidx/compose/ui/Modifier;
+	public static final fun blur-s8jK5nU (Landroidx/compose/ui/Modifier;Landroidx/compose/ui/graphics/blur/BlurRadiusSpec;Landroidx/compose/ui/graphics/Shape;FF)Landroidx/compose/ui/Modifier;
+	public static synthetic fun blur-s8jK5nU$default (Landroidx/compose/ui/Modifier;Landroidx/compose/ui/graphics/blur/BlurRadiusSpec;Landroidx/compose/ui/draw/BlurredEdgeTreatment;FFILjava/lang/Object;)Landroidx/compose/ui/Modifier;
 }
 
 public abstract interface class androidx/compose/ui/draw/BlurScope : androidx/compose/ui/unit/Density {
 	public abstract fun getAlpha ()F
 	public abstract fun getBlurRadiusSpec ()Landroidx/compose/ui/graphics/blur/BlurRadiusSpec;
 	public abstract fun getEdgeTreatment---Goahg ()Landroidx/compose/ui/graphics/Shape;
+	public abstract fun getGrainIntensity ()F
 	public abstract fun getSize-MYxV2XQ ()J
 	public abstract fun setAlpha (F)V
 	public abstract fun setBlurRadiusSpec (Landroidx/compose/ui/graphics/blur/BlurRadiusSpec;)V
 	public abstract fun setEdgeTreatment-JyGir4Q (Landroidx/compose/ui/graphics/Shape;)V
+	public abstract fun setGrainIntensity (F)V
 }
 
 public final class androidx/compose/ui/draw/BlurredEdgeTreatment {
@@ -1277,12 +1301,14 @@ public final class androidx/compose/ui/graphics/GraphicsLayerModifierKt {
 	public static final fun graphicsLayer (Landroidx/compose/ui/Modifier;Lkotlin/jvm/functions/Function1;)Landroidx/compose/ui/Modifier;
 	public static final synthetic fun graphicsLayer-2Xn7asI (Landroidx/compose/ui/Modifier;FFFFFFFFFFJLandroidx/compose/ui/graphics/Shape;ZLandroidx/compose/ui/graphics/RenderEffect;)Landroidx/compose/ui/Modifier;
 	public static synthetic fun graphicsLayer-2Xn7asI$default (Landroidx/compose/ui/Modifier;FFFFFFFFFFJLandroidx/compose/ui/graphics/Shape;ZLandroidx/compose/ui/graphics/RenderEffect;ILjava/lang/Object;)Landroidx/compose/ui/Modifier;
-	public static final fun graphicsLayer-56HxDYs (Landroidx/compose/ui/Modifier;FFFFFFFFFFJLandroidx/compose/ui/graphics/Shape;ZLandroidx/compose/ui/graphics/RenderEffect;JJIILandroidx/compose/ui/graphics/ColorFilter;Landroidx/compose/ui/graphics/LayerOutsets;)Landroidx/compose/ui/Modifier;
+	public static final synthetic fun graphicsLayer-56HxDYs (Landroidx/compose/ui/Modifier;FFFFFFFFFFJLandroidx/compose/ui/graphics/Shape;ZLandroidx/compose/ui/graphics/RenderEffect;JJIILandroidx/compose/ui/graphics/ColorFilter;Landroidx/compose/ui/graphics/LayerOutsets;)Landroidx/compose/ui/Modifier;
 	public static synthetic fun graphicsLayer-56HxDYs$default (Landroidx/compose/ui/Modifier;FFFFFFFFFFJLandroidx/compose/ui/graphics/Shape;ZLandroidx/compose/ui/graphics/RenderEffect;JJIILandroidx/compose/ui/graphics/ColorFilter;Landroidx/compose/ui/graphics/LayerOutsets;ILjava/lang/Object;)Landroidx/compose/ui/Modifier;
 	public static final synthetic fun graphicsLayer-Ap8cVGQ (Landroidx/compose/ui/Modifier;FFFFFFFFFFJLandroidx/compose/ui/graphics/Shape;ZLandroidx/compose/ui/graphics/RenderEffect;JJI)Landroidx/compose/ui/Modifier;
 	public static synthetic fun graphicsLayer-Ap8cVGQ$default (Landroidx/compose/ui/Modifier;FFFFFFFFFFJLandroidx/compose/ui/graphics/Shape;ZLandroidx/compose/ui/graphics/RenderEffect;JJIILjava/lang/Object;)Landroidx/compose/ui/Modifier;
 	public static final synthetic fun graphicsLayer-_6ThJ44 (Landroidx/compose/ui/Modifier;FFFFFFFFFFJLandroidx/compose/ui/graphics/Shape;ZLandroidx/compose/ui/graphics/RenderEffect;JJIILandroidx/compose/ui/graphics/ColorFilter;)Landroidx/compose/ui/Modifier;
 	public static synthetic fun graphicsLayer-_6ThJ44$default (Landroidx/compose/ui/Modifier;FFFFFFFFFFJLandroidx/compose/ui/graphics/Shape;ZLandroidx/compose/ui/graphics/RenderEffect;JJIILandroidx/compose/ui/graphics/ColorFilter;ILjava/lang/Object;)Landroidx/compose/ui/Modifier;
+	public static final fun graphicsLayer-hJLepHo (Landroidx/compose/ui/Modifier;FFFFFFFFFFJLandroidx/compose/ui/graphics/Shape;ZLandroidx/compose/ui/graphics/RenderEffect;JJIILandroidx/compose/ui/graphics/ColorFilter;Landroidx/compose/ui/graphics/LayerOutsets;Landroidx/compose/ui/graphics/RenderEffect;)Landroidx/compose/ui/Modifier;
+	public static synthetic fun graphicsLayer-hJLepHo$default (Landroidx/compose/ui/Modifier;FFFFFFFFFFJLandroidx/compose/ui/graphics/Shape;ZLandroidx/compose/ui/graphics/RenderEffect;JJIILandroidx/compose/ui/graphics/ColorFilter;Landroidx/compose/ui/graphics/LayerOutsets;Landroidx/compose/ui/graphics/RenderEffect;ILjava/lang/Object;)Landroidx/compose/ui/Modifier;
 	public static final synthetic fun graphicsLayer-pANQ8Wg (Landroidx/compose/ui/Modifier;FFFFFFFFFFJLandroidx/compose/ui/graphics/Shape;ZLandroidx/compose/ui/graphics/RenderEffect;JJ)Landroidx/compose/ui/Modifier;
 	public static synthetic fun graphicsLayer-pANQ8Wg$default (Landroidx/compose/ui/Modifier;FFFFFFFFFFJLandroidx/compose/ui/graphics/Shape;ZLandroidx/compose/ui/graphics/RenderEffect;JJILjava/lang/Object;)Landroidx/compose/ui/Modifier;
 	public static final synthetic fun graphicsLayer-sKFY_QE (Landroidx/compose/ui/Modifier;FFFFFFFFFFJLandroidx/compose/ui/graphics/Shape;Z)Landroidx/compose/ui/Modifier;
@@ -1293,6 +1319,7 @@ public final class androidx/compose/ui/graphics/GraphicsLayerModifierKt {
 public abstract interface class androidx/compose/ui/graphics/GraphicsLayerScope : androidx/compose/ui/unit/Density {
 	public abstract fun getAlpha ()F
 	public fun getAmbientShadowColor-0d7_KjU ()J
+	public fun getBackdropRenderEffect ()Landroidx/compose/ui/graphics/RenderEffect;
 	public fun getBlendMode-0nO6VwU ()I
 	public abstract fun getCameraDistance ()F
 	public abstract fun getClip ()Z
@@ -1314,6 +1341,7 @@ public abstract interface class androidx/compose/ui/graphics/GraphicsLayerScope 
 	public abstract fun getTranslationY ()F
 	public abstract fun setAlpha (F)V
 	public fun setAmbientShadowColor-8_81llA (J)V
+	public fun setBackdropRenderEffect (Landroidx/compose/ui/graphics/RenderEffect;)V
 	public fun setBlendMode-s9anfk8 (I)V
 	public abstract fun setCameraDistance (F)V
 	public abstract fun setClip (Z)V
@@ -1336,6 +1364,7 @@ public abstract interface class androidx/compose/ui/graphics/GraphicsLayerScope 
 
 public final class androidx/compose/ui/graphics/GraphicsLayerScope$DefaultImpls {
 	public static fun getAmbientShadowColor-0d7_KjU (Landroidx/compose/ui/graphics/GraphicsLayerScope;)J
+	public static fun getBackdropRenderEffect (Landroidx/compose/ui/graphics/GraphicsLayerScope;)Landroidx/compose/ui/graphics/RenderEffect;
 	public static fun getBlendMode-0nO6VwU (Landroidx/compose/ui/graphics/GraphicsLayerScope;)I
 	public static fun getColorFilter (Landroidx/compose/ui/graphics/GraphicsLayerScope;)Landroidx/compose/ui/graphics/ColorFilter;
 	public static fun getCompositingStrategy--NrFUSI (Landroidx/compose/ui/graphics/GraphicsLayerScope;)I
@@ -1346,6 +1375,7 @@ public final class androidx/compose/ui/graphics/GraphicsLayerScope$DefaultImpls 
 	public static fun roundToPx--R2X_6o (Landroidx/compose/ui/graphics/GraphicsLayerScope;J)I
 	public static fun roundToPx-0680j_4 (Landroidx/compose/ui/graphics/GraphicsLayerScope;F)I
 	public static fun setAmbientShadowColor-8_81llA (Landroidx/compose/ui/graphics/GraphicsLayerScope;J)V
+	public static fun setBackdropRenderEffect (Landroidx/compose/ui/graphics/GraphicsLayerScope;Landroidx/compose/ui/graphics/RenderEffect;)V
 	public static fun setBlendMode-s9anfk8 (Landroidx/compose/ui/graphics/GraphicsLayerScope;I)V
 	public static fun setColorFilter (Landroidx/compose/ui/graphics/GraphicsLayerScope;Landroidx/compose/ui/graphics/ColorFilter;)V
 	public static fun setCompositingStrategy-aDBOjCE (Landroidx/compose/ui/graphics/GraphicsLayerScope;I)V
@@ -1370,6 +1400,12 @@ public final class androidx/compose/ui/graphics/GraphicsLayerScopeKt {
 	public static final fun GraphicsLayerScope ()Landroidx/compose/ui/graphics/GraphicsLayerScope;
 	public static final fun getDefaultShadowColor ()J
 	public static final fun rememberGraphicsLayer (Landroidx/compose/runtime/Composer;I)Landroidx/compose/ui/graphics/layer/GraphicsLayer;
+}
+
+public final class androidx/compose/ui/graphics/TextureAtlasHelperKt {
+	public static final fun rememberTextureAtlas (Ljava/lang/Object;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;I)Landroidx/compose/ui/graphics/TextureAtlas;
+	public static final fun rememberTextureAtlas (Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;I)Landroidx/compose/ui/graphics/TextureAtlas;
+	public static final fun rememberTextureAtlas ([Ljava/lang/Object;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;I)Landroidx/compose/ui/graphics/TextureAtlas;
 }
 
 public final class androidx/compose/ui/graphics/TransformOrigin {
@@ -2683,6 +2719,7 @@ public final class androidx/compose/ui/input/pointer/util/VelocityTracker1D {
 }
 
 public final class androidx/compose/ui/input/pointer/util/VelocityTrackerKt {
+	public static final fun addIndirectPointerInputChange (Landroidx/compose/ui/input/pointer/util/VelocityTracker;Landroidx/compose/ui/input/indirect/IndirectPointerInputChange;)V
 	public static final fun addPointerInputChange (Landroidx/compose/ui/input/pointer/util/VelocityTracker;Landroidx/compose/ui/input/pointer/PointerInputChange;)V
 	public static final fun addPointerInputChange-0AR0LA0 (Landroidx/compose/ui/input/pointer/util/VelocityTracker;Landroidx/compose/ui/input/pointer/PointerInputChange;J)V
 }
@@ -3548,13 +3585,15 @@ public final class androidx/compose/ui/lighting/PointLight : androidx/compose/ui
 public final class androidx/compose/ui/lighting/SpotLight : androidx/compose/ui/lighting/Light {
 	public static final field $stable I
 	public static final field Companion Landroidx/compose/ui/lighting/SpotLight$Companion;
-	public synthetic fun <init> (JLandroidx/compose/ui/lighting/LightPosition;JFFFFLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (JLandroidx/compose/ui/lighting/LightPosition;JFFFFFILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (JLandroidx/compose/ui/lighting/LightPosition;JFFFFFLkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getColor-0d7_KjU ()J
 	public final fun getConeAngleDegrees ()F
 	public final fun getElevation-D9Ej5fM ()F
 	public final fun getFalloffRadius-D9Ej5fM ()F
 	public fun getIntensity ()F
+	public final fun getPenumbra ()F
 	public fun getPosition ()Landroidx/compose/ui/lighting/LightPosition;
 	public final fun getTargetOffset-RKDOV3M ()J
 	public fun hashCode ()I
@@ -3562,7 +3601,8 @@ public final class androidx/compose/ui/lighting/SpotLight : androidx/compose/ui/
 }
 
 public final class androidx/compose/ui/lighting/SpotLight$Companion {
-	public final fun fromAngles-dOjXtpA (JLandroidx/compose/ui/lighting/LightPosition;FFFFFF)Landroidx/compose/ui/lighting/SpotLight;
+	public final fun fromAngles-M1kw3R4 (JLandroidx/compose/ui/lighting/LightPosition;FFFFFFF)Landroidx/compose/ui/lighting/SpotLight;
+	public static synthetic fun fromAngles-M1kw3R4$default (Landroidx/compose/ui/lighting/SpotLight$Companion;JLandroidx/compose/ui/lighting/LightPosition;FFFFFFFILjava/lang/Object;)Landroidx/compose/ui/lighting/SpotLight;
 }
 
 public abstract class androidx/compose/ui/lighting/SurfaceGeometrySpec {
@@ -4192,6 +4232,44 @@ public final class androidx/compose/ui/platform/SynchronizedObject {
 public abstract interface class androidx/compose/ui/platform/TaskDispatchers {
 	public abstract fun getDefault ()Lkotlinx/coroutines/CoroutineDispatcher;
 	public abstract fun getIO ()Lkotlinx/coroutines/CoroutineDispatcher;
+}
+
+public abstract interface class androidx/compose/ui/platform/TestMode : kotlin/coroutines/CoroutineContext$Element {
+	public static final field Companion Landroidx/compose/ui/platform/TestMode$Companion;
+	public fun getKey ()Lkotlin/coroutines/CoroutineContext$Key;
+}
+
+public final class androidx/compose/ui/platform/TestMode$Companion {
+	public final fun current (Landroidx/compose/runtime/Composer;I)Landroidx/compose/ui/platform/TestMode;
+	public final fun current (Landroidx/compose/ui/node/DelegatableNode;)Landroidx/compose/ui/platform/TestMode;
+	public final fun current (Landroidx/compose/ui/node/DelegatableNode;Lkotlin/coroutines/CoroutineContext$Key;)Landroidx/compose/ui/platform/TestMode$Element;
+	public final fun current (Lkotlin/coroutines/CoroutineContext$Key;Landroidx/compose/runtime/Composer;I)Landroidx/compose/ui/platform/TestMode$Element;
+	public final fun getDefault ()Landroidx/compose/ui/platform/TestMode;
+	public final fun getDisabled ()Landroidx/compose/ui/platform/TestMode;
+	public final fun isInTestMode (Landroidx/compose/runtime/Composer;I)Z
+	public final fun isInTestMode (Landroidx/compose/ui/node/DelegatableNode;)Z
+}
+
+public final class androidx/compose/ui/platform/TestMode$DefaultImpls {
+	public static fun fold (Landroidx/compose/ui/platform/TestMode;Ljava/lang/Object;Lkotlin/jvm/functions/Function2;)Ljava/lang/Object;
+	public static fun get (Landroidx/compose/ui/platform/TestMode;Lkotlin/coroutines/CoroutineContext$Key;)Lkotlin/coroutines/CoroutineContext$Element;
+	public static fun minusKey (Landroidx/compose/ui/platform/TestMode;Lkotlin/coroutines/CoroutineContext$Key;)Lkotlin/coroutines/CoroutineContext;
+	public static fun plus (Landroidx/compose/ui/platform/TestMode;Lkotlin/coroutines/CoroutineContext;)Lkotlin/coroutines/CoroutineContext;
+}
+
+public abstract interface class androidx/compose/ui/platform/TestMode$Element : kotlin/coroutines/CoroutineContext$Element {
+}
+
+public final class androidx/compose/ui/platform/TestMode$Element$DefaultImpls {
+	public static fun fold (Landroidx/compose/ui/platform/TestMode$Element;Ljava/lang/Object;Lkotlin/jvm/functions/Function2;)Ljava/lang/Object;
+	public static fun get (Landroidx/compose/ui/platform/TestMode$Element;Lkotlin/coroutines/CoroutineContext$Key;)Lkotlin/coroutines/CoroutineContext$Element;
+	public static fun minusKey (Landroidx/compose/ui/platform/TestMode$Element;Lkotlin/coroutines/CoroutineContext$Key;)Lkotlin/coroutines/CoroutineContext;
+	public static fun plus (Landroidx/compose/ui/platform/TestMode$Element;Lkotlin/coroutines/CoroutineContext;)Lkotlin/coroutines/CoroutineContext;
+}
+
+public final class androidx/compose/ui/platform/TestMode$Key : kotlin/coroutines/CoroutineContext$Key {
+	public static final field $stable I
+	public static final field INSTANCE Landroidx/compose/ui/platform/TestMode$Key;
 }
 
 public final class androidx/compose/ui/platform/TestTagKt {

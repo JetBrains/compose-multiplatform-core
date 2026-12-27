@@ -915,9 +915,7 @@ public sealed interface Composer {
      * The coroutine context for the composition. This is used, for example, to implement
      * [LaunchedEffect]. This context is managed by the [Recomposer].
      */
-    @InternalComposeApi
-    public val applyCoroutineContext: CoroutineContext
-        @TestOnly get
+    @InternalComposeApi public val applyCoroutineContext: CoroutineContext
 
     /** The composition that is used to control this composer. */
     public val composition: ControlledComposition
@@ -1338,7 +1336,7 @@ internal inline fun <R> SlotWriter.withAfterAnchorInfo(anchor: Anchor?, cb: (Int
         priority = anchorIndex(anchor.asGapAnchor())
         endRelativeAfter = slotsSize - slotsEndAllIndex(priority)
     }
-    cb(priority, endRelativeAfter)
+    val _ = cb(priority, endRelativeAfter)
 }
 
 internal val SlotWriter.isAfterFirstChild
