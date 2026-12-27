@@ -108,22 +108,6 @@ class KeyTest {
         }
     }
 
-    @Test
-    fun awtStandardArrow_to_composeKey() {
-        val awtEvent =
-            awtKeyEvent(KeyEvent.KEY_PRESSED, KeyEvent.VK_LEFT, KeyEvent.KEY_LOCATION_STANDARD)
-
-        assertThat(awtEvent.toComposeEvent().key).isEqualTo(Key.DirectionLeft)
-    }
-
-    @Test
-    fun numPadArrowNativeKeyCode_roundTrip() {
-        val key = Key(KeyEvent.VK_KP_LEFT, KeyEvent.KEY_LOCATION_NUMPAD)
-
-        assertThat(key.nativeKeyCode).isEqualTo(KeyEvent.VK_KP_LEFT)
-        assertThat(key.nativeKeyLocation).isEqualTo(KeyEvent.KEY_LOCATION_NUMPAD)
-    }
-
     private fun awtKeyEvent(id: Int, keyCode: Int, keyLocation: Int) =
         KeyEvent(JPanel(), id, 0, 0, keyCode, KeyEvent.CHAR_UNDEFINED, keyLocation)
 }

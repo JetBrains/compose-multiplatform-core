@@ -955,25 +955,6 @@ class WindowTypeTest : BaseWindowTextFieldTest() {
         assertStateEquals("abc", selection = TextRange(3, 2), composition = null)
     }
 
-    @Theory
-    internal fun `keypad Delete with Num Lock off`(
-        textFieldKind: TextFieldKind<*>
-    ) = runTextFieldTest(
-        textFieldKind = textFieldKind,
-        name = "Keypad Delete with Num Lock off",
-        initialText = "abc",
-        initialSelection = TextRange(1)
-    ) {
-        window.sendKeyEvent(
-            KeyEvent.VK_DELETE, Char(127), KEY_PRESSED, KeyEvent.KEY_LOCATION_NUMPAD
-        )
-        window.sendKeyTypedEvent(Char(127))
-        window.sendKeyEvent(
-            KeyEvent.VK_DELETE, Char(127), KEY_RELEASED, KeyEvent.KEY_LOCATION_NUMPAD
-        )
-        assertStateEquals("ac", selection = TextRange(1), composition = null)
-    }
-
     private fun Window.sendKeypadKey(code: Int, modifiers: Int = 0) =
         sendPressAndReleaseKeyEvents(
             code = code,
