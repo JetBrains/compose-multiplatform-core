@@ -26,8 +26,11 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import org.jetbrains.skia.Path as SkPath
 import org.jetbrains.skia.PathBuilder as SkPathBuilder
+import org.jetbrains.skia.PathFillMode
 
 @OptIn(InternalComposeUiApi::class)
 class SkikoPathTest {
@@ -144,5 +147,125 @@ class SkikoPathTest {
         path.rewind()
 
         assertTrue(path.isEmpty)
+    }
+
+    @Test
+    fun resetDiscardsPendingChanges() {
+        val path = Path().apply {
+            fillType = PathFillType.EvenOdd
+            addRect(Rect(0f, 0f, 100f, 200f))
+        }
+
+        path.reset()
+
+        assertTrue(path.isEmpty)
+        assertEquals(PathFillType.EvenOdd, path.fillType)
+    }
+
+    @Test
+    fun resetPreservesFillTypeSetOnSkiaPath() {
+        val skiaPath = SkPath()
+        val path = skiaPath.asComposePath()
+
+        skiaPath.fillMode = PathFillMode.EVEN_ODD
+        path.reset()
+
+        assertEquals(PathFillType.EvenOdd, path.fillType)
+        assertEquals(PathFillMode.EVEN_ODD, skiaPath.fillMode)
+    }
+
+    @Test
+    fun addPathToItselfWithPendingChanges() {
+        val path = Path().apply {
+            moveTo(10f, 20f)
+            lineTo(30f, 40f)
+        }
+
+        path.addPath(path)
+
+        val expected = Path().apply {
+            moveTo(10f, 20f)
+            lineTo(30f, 40f)
+            moveTo(10f, 20f)
+            lineTo(30f, 40f)
+        }
+        assertEquals(expected.toSvg(), path.toSvg())
+    }
+
+    @Test
+    fun readingPathDoesNotCreatePathBuilder() {
+        val skiaPath = SkPathBuilder()
+            .moveTo(10f, 20f)
+            .lineTo(30f, 40f)
+            .detach()
+        val path = skiaPath.asComposePath() as SkiaBackedPath
+
+        path.fillType
+        path.isEmpty
+        path.isConvex
+        path.getBounds()
+        path.asSkiaPath()
+
+        assertNull(path.pathBuilder)
+    }
+
+    @Test
+    fun pathBuilderIsReleasedWhenPathIsMaterialized() {
+        val path = Path() as SkiaBackedPath
+        path.moveTo(10f, 20f)
+        path.lineTo(30f, 40f)
+
+        path.materializeSkiaPath()
+
+        assertNull(path.pathBuilder)
+    }
+
+    @Test
+    fun pathBuilderIsReleasedAfterOp() {
+        val path = Path() as SkiaBackedPath
+        path.addRect(Rect(0f, 0f, 1f, 1f))
+
+        path.op(
+            path1 = Path().apply { addRect(Rect(0f, 0f, 8f, 8f)) },
+            path2 = Path().apply { addRect(Rect(4f, 0f, 16f, 8f)) },
+            operation = PathOperation.Union
+        )
+
+        assertNull(path.pathBuilder)
+        assertEquals(Rect(0f, 0f, 16f, 8f), path.getBounds())
+    }
+
+    @Test
+    fun emptyMeasuredSegmentDoesNotKeepPathBuilder() {
+        val path = Path() as SkiaBackedPath
+
+        val hasSegment = PathMeasure().getSegment(0f, 10f, path)
+
+        assertFalse(hasSegment)
+        assertNull(path.pathBuilder)
+    }
+
+    @Test
+    fun editsAfterMaterializationContinuePath() {
+        val path = Path().apply {
+            fillType = PathFillType.EvenOdd
+            moveTo(10f, 20f)
+            lineTo(30f, 40f)
+            close()
+        }
+        path.materializeSkiaPath()
+
+        // Starts at the first point of the closed contour
+        path.relativeLineTo(5f, 5f)
+
+        val expected = Path().apply {
+            moveTo(10f, 20f)
+            lineTo(30f, 40f)
+            close()
+            moveTo(10f, 20f)
+            lineTo(15f, 25f)
+        }
+        assertEquals(expected.toSvg(), path.toSvg())
+        assertEquals(PathFillType.EvenOdd, path.fillType)
     }
 }
