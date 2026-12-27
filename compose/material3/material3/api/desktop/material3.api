@@ -3701,6 +3701,18 @@ public final class androidx/compose/material3/carousel/CarouselKt {
 	public static final fun HorizontalUncontainedCarousel-VUP9l70 (Landroidx/compose/material3/carousel/CarouselState;FLandroidx/compose/ui/Modifier;FLandroidx/compose/foundation/gestures/TargetedFlingBehavior;ZLandroidx/compose/foundation/layout/PaddingValues;Lkotlin/jvm/functions/Function4;Landroidx/compose/runtime/Composer;II)V
 }
 
+public final class androidx/compose/material3/carousel/CarouselParallaxScrollEffectKt {
+	public static final fun CarouselParallaxScrollEffectLayoutInfoProvider (Landroidx/compose/foundation/lazy/LazyListState;)Landroidx/compose/material3/carousel/CarouselParallaxScrollEffectLayoutInfoProvider;
+	public static final fun CarouselParallaxScrollEffectLayoutInfoProvider (Landroidx/compose/foundation/lazy/grid/LazyGridState;)Landroidx/compose/material3/carousel/CarouselParallaxScrollEffectLayoutInfoProvider;
+	public static final fun carouselParallaxScrollEffect (Landroidx/compose/ui/Modifier;ILandroidx/compose/material3/carousel/CarouselParallaxScrollEffectLayoutInfoProvider;Landroidx/compose/ui/graphics/Shape;Landroidx/compose/foundation/BorderStroke;)Landroidx/compose/ui/Modifier;
+	public static synthetic fun carouselParallaxScrollEffect$default (Landroidx/compose/ui/Modifier;ILandroidx/compose/material3/carousel/CarouselParallaxScrollEffectLayoutInfoProvider;Landroidx/compose/ui/graphics/Shape;Landroidx/compose/foundation/BorderStroke;ILjava/lang/Object;)Landroidx/compose/ui/Modifier;
+}
+
+public abstract interface class androidx/compose/material3/carousel/CarouselParallaxScrollEffectLayoutInfoProvider {
+	public abstract fun getItemOffset-tuRUvjQ (I)J
+	public abstract fun getViewportSize-NH-jbRc ()J
+}
+
 public final class androidx/compose/material3/carousel/CarouselState : androidx/compose/foundation/gestures/ScrollableState {
 	public static final field $stable I
 	public static final field Companion Landroidx/compose/material3/carousel/CarouselState$Companion;
