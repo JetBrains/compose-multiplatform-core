@@ -46,6 +46,8 @@ import androidx.compose.material3.samples.ButtonSample
 import androidx.compose.material3.samples.ButtonWithAnimatedShapeSample
 import androidx.compose.material3.samples.ButtonWithIconSample
 import androidx.compose.material3.samples.CardSample
+import androidx.compose.material3.samples.CarouselParallaxScrollEffectHorizontalGridSample
+import androidx.compose.material3.samples.CarouselParallaxScrollEffectRowSample
 import androidx.compose.material3.samples.CarouselWithShowAllButtonSample
 import androidx.compose.material3.samples.CenteredHorizontalFloatingToolbarWithFabSample
 import androidx.compose.material3.samples.CenteredSliderSample
@@ -137,6 +139,7 @@ import androidx.compose.material3.samples.FilterChipWithCornerMorphingSample
 import androidx.compose.material3.samples.FilterChipWithCustomSpacingSample
 import androidx.compose.material3.samples.FilterChipWithLeadingIconSample
 import androidx.compose.material3.samples.FilterChipWithTrailingIconSample
+import androidx.compose.material3.samples.FlingScrollFieldSample
 import androidx.compose.material3.samples.FloatingActionButtonMenuSample
 import androidx.compose.material3.samples.FloatingActionButtonSample
 import androidx.compose.material3.samples.FullScreenSearchBarScaffoldSample
@@ -190,7 +193,6 @@ import androidx.compose.material3.samples.MenuWithScrollStateSample
 import androidx.compose.material3.samples.ModalBottomSheetSample
 import androidx.compose.material3.samples.ModalNavigationDrawerSample
 import androidx.compose.material3.samples.ModalWideNavigationRailSample
-import androidx.compose.material3.samples.MultiAspectCarouselRowSample
 import androidx.compose.material3.samples.MultiAutocompleteExposedDropdownMenuSample
 import androidx.compose.material3.samples.MultiSelectConnectedButtonGroupSample
 import androidx.compose.material3.samples.MultiSelectionListItemSample
@@ -210,6 +212,7 @@ import androidx.compose.material3.samples.OutlinedTextFieldWithInitialValueAndSe
 import androidx.compose.material3.samples.OutlinedToggleButtonSample
 import androidx.compose.material3.samples.OverflowingHorizontalFloatingToolbarSample
 import androidx.compose.material3.samples.OverflowingVerticalFloatingToolbarSample
+import androidx.compose.material3.samples.OvershootScrollFieldSample
 import androidx.compose.material3.samples.PasswordTextField
 import androidx.compose.material3.samples.PermanentNavigationDrawerSample
 import androidx.compose.material3.samples.PinnedTopAppBar
@@ -725,12 +728,20 @@ val CarouselExamples =
             HorizontalCenteredHeroCarouselSample()
         },
         Example(
-            name = "MultiAspectCarouselRowSample",
+            name = "CarouselParallaxScrollEffectRowSample",
             description = CarouselExampleDescription,
             sourceUrl = CarouselExampleSourceUrl,
             isExpressive = false,
         ) {
-            MultiAspectCarouselRowSample()
+            CarouselParallaxScrollEffectRowSample()
+        },
+        Example(
+            name = "CarouselParallaxScrollEffectHorizontalGridSample",
+            description = CarouselExampleDescription,
+            sourceUrl = CarouselExampleSourceUrl,
+            isExpressive = false,
+        ) {
+            CarouselParallaxScrollEffectHorizontalGridSample()
         },
         Example(
             name = "FadingHorizontalMultiBrowseCarouselSample",
@@ -2331,6 +2342,22 @@ val ScrollFieldExamples =
             isExpressive = true,
         ) {
             UnitScrollFieldSample()
+        },
+        Example(
+            name = "OvershootScrollFieldSample",
+            description = ScrollFieldDescription,
+            sourceUrl = ScrollFieldSourceUrl,
+            isExpressive = true,
+        ) {
+            OvershootScrollFieldSample()
+        },
+        Example(
+            name = "FlingScrollFieldSample",
+            description = ScrollFieldDescription,
+            sourceUrl = ScrollFieldSourceUrl,
+            isExpressive = true,
+        ) {
+            FlingScrollFieldSample()
         },
     )
 

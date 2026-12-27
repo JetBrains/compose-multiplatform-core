@@ -16,8 +16,15 @@
 
 package androidx.compose.material3
 
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.PagerState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -33,8 +40,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.test.swipeWithVelocity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -134,7 +143,7 @@ class ScrollFieldTest {
         val initialProgress = rangeInfo!!.current
 
         scrollFieldNode.performSemanticsAction(SemanticsActions.SetProgress) {
-            it(initialProgress + 1f)
+            val _ = it(initialProgress + 1f)
         }
         rule.waitForIdle()
 
@@ -143,7 +152,9 @@ class ScrollFieldTest {
             SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "4")
         )
 
-        scrollFieldNode.performSemanticsAction(SemanticsActions.SetProgress) { it(initialProgress) }
+        scrollFieldNode.performSemanticsAction(SemanticsActions.SetProgress) {
+            val _ = it(initialProgress)
+        }
         rule.waitForIdle()
         assertThat(state.selectedOption).isEqualTo(3)
         scrollFieldNode.assert(
@@ -193,7 +204,7 @@ class ScrollFieldTest {
 
         // Use SetProgress to scroll forward by 1 page (which should result in option 1)
         scrollFieldNode.performSemanticsAction(SemanticsActions.SetProgress) {
-            it(rangeInfo!!.current + 1f)
+            val _ = it(rangeInfo!!.current + 1f)
         }
 
         // Advance the clock slightly to start the animation but not finish it
@@ -325,6 +336,164 @@ class ScrollFieldTest {
 
         assertThat(stateHigh.selectedOption).isEqualTo(9)
         assertThat(stateLow.selectedOption).isEqualTo(0)
+    }
+
+    @Test
+    fun scrollField_selectionAnimationSpec_propagated() {
+        val itemCount = 10
+        lateinit var state: ScrollFieldState
+        var capturedSpec: FiniteAnimationSpec<Float>? = null
+        val customSpec = tween<Float>(durationMillis = 500)
+
+        rule.setContent {
+            state = rememberScrollFieldState(itemCount = itemCount, index = 0)
+            ScrollField(
+                state = state,
+                contentDescription = null,
+                selectionAnimationSpec = customSpec,
+                field = { index, selected, _ ->
+                    capturedSpec = LocalSelectionAnimationSpec.current
+                    ScrollFieldDefaults.Item(
+                        index = index,
+                        selected = selected,
+                        enabled = true,
+                        colors = ScrollFieldDefaults.colors(),
+                    )
+                },
+            )
+        }
+
+        assertThat(capturedSpec).isEqualTo(customSpec)
+    }
+
+    @Test
+    fun scrollField_overshootSelectionAnimationSpec() {
+        val itemCount = 10
+        lateinit var state: ScrollFieldState
+        var capturedSpec: FiniteAnimationSpec<Float>? = null
+        var maxSelectionFraction = 0f
+        lateinit var scope: CoroutineScope
+        lateinit var expectedOvershootSpec: FiniteAnimationSpec<Float>
+
+        rule.mainClock.autoAdvance = false
+
+        rule.setContent {
+            scope = rememberCoroutineScope()
+            state = rememberScrollFieldState(itemCount = itemCount, index = 0)
+            expectedOvershootSpec = ScrollFieldDefaults.overshootSelectionAnimationSpec
+            ScrollField(
+                state = state,
+                contentDescription = null,
+                selectionAnimationSpec = expectedOvershootSpec,
+                field = { index, selected, enabled ->
+                    capturedSpec = LocalSelectionAnimationSpec.current
+                    val selectionFraction by
+                        animateFloatAsState(
+                            targetValue = if (selected) 1f else 0f,
+                            animationSpec =
+                                LocalSelectionAnimationSpec.current ?: expectedOvershootSpec,
+                        )
+                    if (index == 1) {
+                        maxSelectionFraction = maxOf(maxSelectionFraction, selectionFraction)
+                    }
+                    ScrollFieldDefaults.Item(
+                        index = index,
+                        selected = selected,
+                        enabled = true,
+                        colors = ScrollFieldDefaults.colors(),
+                    )
+                },
+            )
+        }
+
+        assertThat(capturedSpec).isEqualTo(expectedOvershootSpec)
+
+        scope.launch { state.animateScrollToOption(1) }
+
+        // Advance the clock frame by frame (100 frames = 1600ms) to ensure
+        // the page scroll transition finishes and the spring animation reaches its peak
+        repeat(100) {
+            rule.mainClock.advanceTimeBy(16)
+        }
+
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle()
+
+        assertThat(state.selectedOption).isEqualTo(1)
+        assertThat(maxSelectionFraction).isGreaterThan(1.0f)
+    }
+
+    @Test
+    fun scrollField_flingBehavior_maxFlingItems() {
+        val itemCount = 100
+        lateinit var state: ScrollFieldState
+
+        rule.setContent {
+            state = rememberScrollFieldState(itemCount = itemCount, index = 0)
+            ScrollField(
+                state = state,
+                contentDescription = null,
+                modifier =
+                    Modifier.size(width = 100.dp, height = ScrollFieldDefaults.ScrollFieldHeight),
+                flingBehavior = ScrollFieldDefaults.flingBehavior(state = state, maxFlingItems = 1),
+            )
+        }
+
+        rule
+            .onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))
+            .performTouchInput {
+                swipeWithVelocity(
+                    start = Offset(centerX, centerY + 24.dp.toPx()),
+                    end = Offset(centerX, centerY - 24.dp.toPx()),
+                    endVelocity = 1500.dp.toPx(),
+                )
+            }
+        rule.waitForIdle()
+
+        assertThat(state.selectedOption).isEqualTo(1)
+        assertThat(state.pagerState.currentPageOffsetFraction).isEqualTo(0f)
+    }
+
+    @Test
+    fun scrollField_flingBehavior_multiItemFling() {
+        val itemCount = 100
+        lateinit var state: ScrollFieldState
+
+        rule.setContent {
+            state = rememberScrollFieldState(itemCount = itemCount, index = 0)
+            ScrollField(
+                state = state,
+                contentDescription = null,
+                modifier =
+                    Modifier.size(width = 100.dp, height = ScrollFieldDefaults.ScrollFieldHeight),
+                flingBehavior =
+                    ScrollFieldDefaults.flingBehavior(state = state, maxFlingItems = 25),
+            )
+        }
+
+        rule
+            .onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))
+            .performTouchInput {
+                swipeWithVelocity(
+                    start = Offset(centerX, centerY + 24.dp.toPx()),
+                    end = Offset(centerX, centerY - 24.dp.toPx()),
+                    endVelocity = 1500.dp.toPx(),
+                )
+            }
+        rule.waitForIdle()
+
+        assertThat(state.selectedOption).isGreaterThan(1)
+        assertThat(state.pagerState.currentPageOffsetFraction).isEqualTo(0f)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun scrollField_flingBehavior_invalidMaxFlingItems() {
+        rule.setContent {
+            ScrollFieldDefaults.flingBehavior(
+                state = rememberScrollFieldState(itemCount = 100),
+                maxFlingItems = 0,
+            )
+        }
     }
 
     private fun assertDistanceBetweenItemCenters(expected: Dp) {
