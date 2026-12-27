@@ -16,9 +16,11 @@
 
 package androidx.compose.ui.input.key
 
+import androidx.compose.ui.awt.awtEventOrNull
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.google.common.truth.Truth.assertThat
 import java.awt.event.KeyEvent
+import javax.swing.JPanel
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -78,4 +80,34 @@ class KeyTest {
         // Arrange.
         assertThat(desktopKeyLocation).isEqualTo(KeyEvent.KEY_LOCATION_LEFT)
     }
+
+    @Test
+    fun awtNumPadArrows_to_composeKey() {
+        // With Num Lock off, AWT sends VK_KP_* on Linux and regular arrow codes on Windows
+        val expectedKeys = mapOf(
+            KeyEvent.VK_KP_UP to Key.NumPadDirectionUp,
+            KeyEvent.VK_KP_DOWN to Key.NumPadDirectionDown,
+            KeyEvent.VK_KP_LEFT to Key.NumPadDirectionLeft,
+            KeyEvent.VK_KP_RIGHT to Key.NumPadDirectionRight,
+            KeyEvent.VK_UP to Key.NumPadDirectionUp,
+            KeyEvent.VK_DOWN to Key.NumPadDirectionDown,
+            KeyEvent.VK_LEFT to Key.NumPadDirectionLeft,
+            KeyEvent.VK_RIGHT to Key.NumPadDirectionRight,
+        )
+
+        for ((awtKeyCode, expectedKey) in expectedKeys) {
+            for (id in listOf(KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED)) {
+                val awtEvent = awtKeyEvent(id, awtKeyCode, KeyEvent.KEY_LOCATION_NUMPAD)
+                val composeEvent = awtEvent.toComposeEvent()
+
+                assertThat(composeEvent.key).isEqualTo(expectedKey)
+                // The original event must stay available with its original key code
+                assertThat(composeEvent.awtEventOrNull).isSameInstanceAs(awtEvent)
+                assertThat(awtEvent.keyCode).isEqualTo(awtKeyCode)
+            }
+        }
+    }
+
+    private fun awtKeyEvent(id: Int, keyCode: Int, keyLocation: Int) =
+        KeyEvent(JPanel(), id, 0, 0, keyCode, KeyEvent.CHAR_UNDEFINED, keyLocation)
 }

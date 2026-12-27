@@ -82,12 +82,12 @@ internal fun DefaultOpenContextMenu(
         onKeyEvent = {
             if (it.type == KeyEventType.KeyDown) {
                 when (it.key) {
-                    Key.DirectionDown, Key.NumPadDirectionUp  -> {
+                    Key.DirectionDown, Key.NumPadDirectionDown -> {
                         inputModeManager?.requestInputMode(InputMode.Keyboard)
                         focusManager?.moveFocus(FocusDirection.Next)
                         true
                     }
-                    Key.DirectionUp, Key.NumPadDirectionDown -> {
+                    Key.DirectionUp, Key.NumPadDirectionUp -> {
                         inputModeManager?.requestInputMode(InputMode.Keyboard)
                         focusManager?.moveFocus(FocusDirection.Previous)
                         true
