@@ -75,20 +75,28 @@ fun Path.materializeSkiaPath(): SkPath {
     return internalSkiaPath
 }
 
-/**
- * Marks that a path has Compose-side mutations in its [PathBuilder] that are not yet
- * reflected in the stable native [SkPath]. Skia's public path generation IDs are always non-zero,
- * so `0` remains reserved for this local pending-state marker.
- */
-private const val PendingGenerationId = 0
-
 @OptIn(InternalComposeUiApi::class)
 internal class SkiaBackedPath(
     internal val internalSkiaPath: SkPath = SkPath()
 ) : Path {
-    private var pathBuilder = PathBuilder(internalSkiaPath)
-    private var materializedGenerationId = internalSkiaPath.generationId
-    private var currentFillMode = internalSkiaPath.fillMode
+    /**
+     * Holds the path while it has Compose-side mutations that are not yet reflected in
+     * [internalSkiaPath]; `null` when there are none.
+     *
+     * It's created by the first mutation and released when the path is materialized, because most
+     * paths are built once and then only read, and the builder has its own copy of the geometry.
+     */
+    internal var pathBuilder: PathBuilder? = null
+        private set
+
+    /**
+     * The fill mode of [pathBuilder], which is needed because it doesn't expose it by itself.
+     * Only valid when there is a builder.
+     */
+    private var pathBuilderFillMode = PathFillMode.WINDING
+
+    private val currentFillMode: PathFillMode
+        get() = if (pathBuilder != null) pathBuilderFillMode else internalSkiaPath.fillMode
 
     /**
      * Indicates if [internalSkiaPath] is externally observable.
@@ -101,76 +109,58 @@ internal class SkiaBackedPath(
     private var mMatrix: SkMatrix3? = null
 
     private inline fun mutatePath(block: PathBuilder.() -> Unit) {
-        synchronizeBuilderIfNeeded()
-        pathBuilder.apply(block)
-        materializedGenerationId = PendingGenerationId
+        obtainPathBuilder().block()
         if (isSkiaPathObserved) {
             synchronizeSkiaPathIfNeeded()
         }
     }
 
-    private fun hasPendingChanges(): Boolean = materializedGenerationId == PendingGenerationId
-
-    private fun synchronizeBuilderIfNeeded() {
-        // Skia's generationId does not change when only the fill mode changes. Compare both
-        // so a native/external fill type update still rebuilds the cached PathBuilder before
-        // the next Compose-side mutation would otherwise overwrite internalSkiaPath with stale
-        // builder state.
-        if (!hasPendingChanges() &&
-            (internalSkiaPath.generationId != materializedGenerationId ||
-                internalSkiaPath.fillMode != currentFillMode)
-        ) {
-            pathBuilder.close()
-            pathBuilder = PathBuilder(internalSkiaPath)
-            materializedGenerationId = internalSkiaPath.generationId
-            currentFillMode = internalSkiaPath.fillMode
+    private fun obtainPathBuilder(): PathBuilder =
+        pathBuilder ?: PathBuilder(internalSkiaPath).also {
+            pathBuilderFillMode = internalSkiaPath.fillMode
+            pathBuilder = it
         }
+
+    private fun releasePathBuilder() {
+        pathBuilder?.close()
+        pathBuilder = null
     }
 
     internal fun synchronizeSkiaPathIfNeeded() {
-        if (hasPendingChanges()) {
-            replacePath(pathBuilder.snapshot())
-        } else {
-            synchronizeBuilderIfNeeded()
-        }
+        pathBuilder?.let { replacePath(it.detach()) }
     }
 
     private fun replacePath(path: SkPath) {
         // Keep the same SkPath instance alive so native callers can continue mutating it.
         internalSkiaPath.swap(path)
         path.close()
-        materializedGenerationId = internalSkiaPath.generationId
-        currentFillMode = internalSkiaPath.fillMode
-        pathBuilder.close()
-        pathBuilder = PathBuilder(internalSkiaPath)
+        releasePathBuilder()
     }
 
     internal inline fun appendToPathBuilder(
         block: PathBuilder.() -> Boolean
     ): Boolean {
-        synchronizeBuilderIfNeeded()
-        return pathBuilder.block().also { hasChanges ->
+        val hadPendingChanges = pathBuilder != null
+        return obtainPathBuilder().block().also { hasChanges ->
             if (hasChanges) {
-                materializedGenerationId = PendingGenerationId
                 if (isSkiaPathObserved) {
                     synchronizeSkiaPathIfNeeded()
                 }
+            } else if (!hadPendingChanges) {
+                releasePathBuilder()
             }
         }
     }
 
     override var fillType: PathFillType
-        get() {
-            synchronizeBuilderIfNeeded()
-            return currentFillMode.toComposePathFillType()
-        }
+        get() = currentFillMode.toComposePathFillType()
 
         set(value) {
             val fillMode = value.toSkiaPathFillMode()
             mutatePath {
                 setFillType(fillMode)
+                pathBuilderFillMode = fillMode
             }
-            currentFillMode = fillMode
         }
 
     override fun moveTo(x: Float, y: Float) = mutatePath {
@@ -354,8 +344,12 @@ internal class SkiaBackedPath(
         )
     }
 
-    override fun addPath(path: Path, offset: Offset) =
-        mutatePath { addPath(path.materializeSkiaPath(), offset.x, offset.y) }
+    override fun addPath(path: Path, offset: Offset) {
+        // Materialize before obtaining the builder: when adding a path to itself, this releases
+        // the current one.
+        val skiaPath = path.materializeSkiaPath()
+        mutatePath { addPath(skiaPath, offset.x, offset.y) }
+    }
 
     override fun close() = mutatePath {
         closePath()
@@ -363,9 +357,16 @@ internal class SkiaBackedPath(
 
     override fun reset() {
         val fillMode = currentFillMode
-        mutatePath {
-            reset()
-            setFillType(fillMode)
+        val builder = pathBuilder
+        if (builder != null) {
+            builder.reset().setFillType(fillMode)
+        } else {
+            // Not using mutatePath, to avoid copying the geometry only to discard it
+            pathBuilder = PathBuilder(fillMode)
+            pathBuilderFillMode = fillMode
+        }
+        if (isSkiaPathObserved) {
+            synchronizeSkiaPathIfNeeded()
         }
     }
 
