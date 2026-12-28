@@ -26,6 +26,7 @@ import androidx.compose.foundation.OverscrollEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -37,6 +38,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.layout.Measurable
@@ -61,7 +63,9 @@ import kotlin.math.sign
 import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 
 private enum class CupertinoScrollSource {
@@ -154,11 +158,29 @@ internal class CupertinoOverscrollEffect(
     )
     override val node: DelegatableNode get() = overscrollNode
 
+    private var flingScope: CoroutineScope? = null
+    private val isFlingOrSpringActive: Boolean
+        get() = flingScope?.isActive == true || springAnimationScope?.isActive == true
+    private val redrawSignal = mutableStateOf(Unit, neverEqualPolicy())
+
+    private fun invalidateOverscroll() {
+        redrawSignal.value = Unit
+    }
+
     private fun onDraw() {
+        val hasInput = overscrollNode.hasActiveInput
+        val inProgress = isInProgress
+        redrawSignal.value // <-- value read to redraw if needed
         // Fix an issue where scrolling was cancelled but the overscroll effect was not completed.
         // Reset the overscroll effect when no ongoing animation or interaction is applied.
-        if (!drawCallScheduledByOffsetChange && isInProgress && overscrollNode.pointersDown == 0) {
-            overscrollOffsetState.value = Offset.Zero
+        if (!isFlingOrSpringActive && inProgress && !hasInput) {
+            if (!drawCallScheduledByOffsetChange) {
+                overscrollOffsetState.value = Offset.Zero
+            } else {
+                // Schedule a follow-up draw via snapshot state rather than overscrollNode.invalidateDraw(),
+                // which would be cleared when the current layer draw finishes recording.
+                invalidateOverscroll()
+            }
         }
 
         drawCallScheduledByOffsetChange = false
@@ -263,6 +285,10 @@ internal class CupertinoOverscrollEffect(
         source: NestedScrollSource,
         performScroll: (Offset) -> Offset
     ): Offset {
+        if (source == NestedScrollSource.UserInput) {
+            flingScope?.cancel()
+            flingScope = null
+        }
         springAnimationScope?.cancel()
         springAnimationScope = null
 
@@ -277,20 +303,40 @@ internal class CupertinoOverscrollEffect(
         velocity: Velocity,
         performFling: suspend (Velocity) -> Velocity
     ) {
-        val availableFlingVelocity = playInitialSpringAnimationIfNeeded(velocity)
-        val velocityConsumedByFling = performFling(availableFlingVelocity)
-        val postFlingVelocity = availableFlingVelocity - velocityConsumedByFling
+        flingScope?.cancel()
+        coroutineScope {
+            val scope = this
+            flingScope = scope
+            try {
+                val availableFlingVelocity = playInitialSpringAnimationIfNeeded(velocity)
+                scope.ensureActive()
+                val velocityConsumedByFling = performFling(availableFlingVelocity)
+                scope.ensureActive()
+                val postFlingVelocity = availableFlingVelocity - velocityConsumedByFling
 
-        val unconsumedDelta = lastFlingUnconsumedDelta.toFloat()
-        if (unconsumedDelta == 0f && overscrollOffset == Offset.Zero) {
-            return
+                val unconsumedDelta = lastFlingUnconsumedDelta.toFloat()
+                if (unconsumedDelta == 0f && overscrollOffset == Offset.Zero) {
+                    return@coroutineScope
+                }
+
+                playSpringAnimation(
+                    unconsumedDelta,
+                    postFlingVelocity.toFloat(),
+                    CupertinoSpringAnimationReason.POSSIBLE_SPRING_IN_THE_END
+                )
+            } finally {
+                if (flingScope === scope) {
+                    flingScope = null
+                }
+                if (!isFlingOrSpringActive && isInProgress && !overscrollNode.hasActiveInput) {
+                    if (overscrollNode.isAttached) {
+                        invalidateOverscroll()
+                    } else {
+                        overscrollOffsetState.value = Offset.Zero
+                    }
+                }
+            }
         }
-
-        playSpringAnimation(
-            unconsumedDelta,
-            postFlingVelocity.toFloat(),
-            CupertinoSpringAnimationReason.POSSIBLE_SPRING_IN_THE_END
-        )
     }
 
     private fun Offset.toCupertinoOverscrollDirection(): CupertinoOverscrollDirection {
@@ -409,8 +455,9 @@ internal class CupertinoOverscrollEffect(
         }
 
         springAnimationScope?.cancel()
-        springAnimationScope = CoroutineScope(currentCoroutineContext())
-        springAnimationScope?.run {
+        val scope = CoroutineScope(currentCoroutineContext())
+        springAnimationScope = scope
+        try {
             AnimationState(
                 Float.VectorConverter,
                 initialValue / density,
@@ -430,7 +477,10 @@ internal class CupertinoOverscrollEffect(
                     this.cancelAnimation()
                 }
             }
-            springAnimationScope = null
+        } finally {
+            if (springAnimationScope === scope) {
+                springAnimationScope = null
+            }
         }
 
         if (currentCoroutineContext().isActive) {
@@ -501,7 +551,10 @@ private class CupertinoOverscrollNode(
     PointerInputModifierNode {
     override fun onRemeasured(size: IntSize) = onNodeRemeasured(size)
 
-    var pointersDown by mutableStateOf(0)
+    private var pointersDown by mutableStateOf(0)
+    private var isPanning by mutableStateOf(false)
+    val hasActiveInput: Boolean
+        get() = pointersDown > 0 || isPanning
 
     override fun onPointerEvent(
         pointerEvent: PointerEvent,
@@ -509,6 +562,10 @@ private class CupertinoOverscrollNode(
         bounds: IntSize
     ) {
         if (pass == PointerEventPass.Initial) {
+            when (pointerEvent.type) {
+                PointerEventType.PanStart, PointerEventType.PanMove -> isPanning = true
+                PointerEventType.PanEnd -> isPanning = false
+            }
             pointerEvent.changes.forEach { change ->
                 if (change.changedToDownIgnoreConsumed()) {
                     pointersDown++
@@ -522,6 +579,12 @@ private class CupertinoOverscrollNode(
 
     override fun onCancelPointerInput() {
         pointersDown = 0
+        isPanning = false
+    }
+
+    override fun onDetach() {
+        pointersDown = 0
+        isPanning = false
     }
 
     override fun ContentDrawScope.draw() {
