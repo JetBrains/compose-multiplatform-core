@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.toSize
 import org.jetbrains.skia.Paint as SkPaint
 import org.jetbrains.skia.Path as SkPath
+import org.jetbrains.skia.impl.use
 import org.jetbrains.skiko.node.RenderNode
 
 @OptIn(InternalComposeUiApi::class)
@@ -60,7 +61,6 @@ internal class SkikoGraphicsLayer(
     private var outsetTop: Int = 0
     private var outsetRight: Int = 0
     private var outsetBottom: Int = 0
-    private var cachedLayerPaint: SkPaint? = null
 
     private var cachedOutline: Outline? = null
     private var cachedClip: Boolean = false
@@ -332,18 +332,18 @@ internal class SkikoGraphicsLayer(
     private inline fun outsetOffset(): Offset = Offset(outsetLeft.toFloat(), outsetTop.toFloat())
 
     private fun updateLayerProperties() {
-        val paint = if (requiresLayer()) {
-            SkPaint().also {
+        val renderNode = renderNode ?: return
+        if (requiresLayer()) {
+            SkPaint().use {
                 it.setAlphaf(alpha)
                 it.imageFilter = renderEffect?.skiaImageFilter
                 it.colorFilter = colorFilter?.asSkiaColorFilter()
                 it.blendMode = blendMode.toSkia()
+                renderNode.layerPaint = it
             }
         } else {
-            null
+            renderNode.layerPaint = null
         }
-        cachedLayerPaint = paint
-        renderNode?.layerPaint = paint
     }
 
     private fun hasOutsets() = outsetLeft > 0 || outsetTop > 0 || outsetRight > 0 || outsetBottom > 0

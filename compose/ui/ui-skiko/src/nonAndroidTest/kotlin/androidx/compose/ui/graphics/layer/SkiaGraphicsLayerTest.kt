@@ -22,6 +22,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.center
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.GraphicsContext
@@ -1087,6 +1088,41 @@ class SkiaGraphicsLayerTest {
                 drawLayer(layer)
             },
             verify = { it.verifyQuadrants(Color.Red, Color.Red, Color.Red, Color.Red) }
+        )
+    }
+
+    @Test
+    fun testRepeatedLayerPropertyUpdatesRenderCorrectly() {
+        val bgColor = Color.Black
+        graphicsLayerTest(
+            block = { graphicsContext ->
+                val halfHeight = TEST_HEIGHT / 2
+                val layer = graphicsContext.createGraphicsLayer().apply {
+                    record(size = IntSize(TEST_WIDTH, halfHeight)) {
+                        drawRect(Color.Red)
+                    }
+                    alpha = 0.2f
+                    compositingStrategy = CompositingStrategy.Offscreen
+                    blendMode = BlendMode.Multiply
+                    renderEffect = BlurEffect(4f, 4f)
+                    renderEffect = null
+                    blendMode = BlendMode.SrcOver
+                    compositingStrategy = CompositingStrategy.Auto
+                    alpha = 0.5f
+                    colorFilter = ColorFilter.tint(Color.Blue, BlendMode.SrcIn)
+                }
+                drawRect(bgColor)
+                drawLayer(layer)
+
+                layer.alpha = 1f
+                layer.colorFilter = null
+                layer.topLeft = IntOffset(0, halfHeight)
+                drawLayer(layer)
+            },
+            verify = { pixelMap ->
+                val tinted = Color.Blue.copy(alpha = 0.5f).compositeOver(bgColor)
+                pixelMap.verifyQuadrants(tinted, tinted, Color.Red, Color.Red)
+            }
         )
     }
 
