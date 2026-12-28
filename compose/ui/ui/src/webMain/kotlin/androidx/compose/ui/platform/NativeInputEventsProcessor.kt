@@ -82,14 +82,19 @@ internal abstract class NativeInputEventsProcessor(
                 || it.type == "beforeinput" && (it as InputEvent).isComposing
         }
 
+        var enterSkippedInComposition: KeyboardEvent? = null
+
         collectedEvents.fastForEach { evt ->
             val timestamp = evt.timeStamp.toDouble()
 
             when (evt.type) {
                 "keydown" -> {
-                    if (isInIMEComposition) return@fastForEach
-
                     evt as KeyboardEvent
+                    if (isInIMEComposition) {
+                        if (evt.key == "Enter") enterSkippedInComposition = evt
+                        return@fastForEach
+                    }
+
                     if (isModifyingEvent(evt)) {
                         // see  https://youtrack.jetbrains.com/issue/CMP-8773
                         return@fastForEach
@@ -116,7 +121,17 @@ internal abstract class NativeInputEventsProcessor(
                 }
 
                 "beforeinput" -> {
-                    evt.asInputEventExt().process()
+                    val inputEvent = evt.asInputEventExt()
+                    if (inputEvent.isLineBreak) {
+                        // Enter can both end a composition and break the line (Gboard, Korean).
+                        // If it only accepts the composed text (Japanese, Chinese), the browser
+                        // doesn't request a line break.
+                        enterSkippedInComposition?.let {
+                            composeSender.sendKeyboardEvent(it.toComposeEvent())
+                        }
+                        enterSkippedInComposition = null
+                    }
+                    inputEvent.process()
                 }
             }
         }

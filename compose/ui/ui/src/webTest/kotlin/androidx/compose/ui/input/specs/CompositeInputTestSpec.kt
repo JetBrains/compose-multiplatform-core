@@ -366,4 +366,22 @@ internal interface AndroidCompositeInput : СompositeInputTestSpec {
         textFieldValue.awaitAndAssertTextEquals("홀")
     }
 
+    @Test
+    fun `enter right after hangul`() = runApplicationTest {
+        val textFieldValue = createApplicationWithHolder()
+        compositionStartFromInput("q", "ㅂ")
+            .compositionUpdate("k", "바")
+            .compositionUpdate("q", "밥")
+            .sendToHtmlInput()
+        textFieldValue.awaitAndAssertTextEquals("밥")
+
+        sendToHtmlInput(
+            compositionEnd("밥"),
+            keyEvent("Enter", code = "Enter", keyCode = 13),
+            beforeInput("insertParagraph", null),
+            keyEvent("Enter", code = "Enter", keyCode = 13, type = "keyup"),
+        )
+
+        textFieldValue.awaitAndAssertTextEquals("밥\n")
+    }
 }
