@@ -31,12 +31,10 @@ import org.jetbrains.skia.ClipMode as SkClipMode
 import org.jetbrains.skia.CubicResampler
 import org.jetbrains.skia.FilterMipmap
 import org.jetbrains.skia.FilterMode
-import org.jetbrains.skia.Image
 import org.jetbrains.skia.Matrix44
 import org.jetbrains.skia.MipmapMode
 import org.jetbrains.skia.SamplingMode
 import org.jetbrains.skia.Surface
-import org.jetbrains.skia.impl.use
 
 /**
  * Convert the [org.jetbrains.skia.Canvas] instance into a Compose-compatible Canvas
@@ -292,9 +290,7 @@ internal class SkiaBackedCanvas : Canvas {
         dstBottom: Float,
         paint: Paint
     ) {
-        val bitmap = image.asSkiaBitmap()
-
-        Image.makeFromBitmap(bitmap).use { skiaImage ->
+        image.useSkiaImage { skiaImage ->
             internalSkiaCanvas.drawImageRect(
                 image = skiaImage,
                 srcLeft = srcLeft,

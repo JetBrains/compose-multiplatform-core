@@ -51,7 +51,7 @@ import org.jetbrains.skia.Shader as SkShader
 @OptIn(InternalComposeUiApi::class)
 internal object SkikoGraphics : PlatformGraphics {
     override fun createCanvas(image: ImageBitmap): Canvas {
-        val skiaBitmap = image.asSkiaBitmap()
+        val skiaBitmap = image.internalSkiaBitmap()
         require(!skiaBitmap.isImmutable) {
             "Cannot draw on immutable ImageBitmap"
         }
@@ -91,7 +91,7 @@ internal object SkikoGraphics : PlatformGraphics {
         )
         val bitmap = Bitmap()
         bitmap.allocPixels(ImageInfo(colorInfo, width, height))
-        return bitmap.asComposeImageBitmap()
+        return bitmap.asOwnedComposeImageBitmap()
     }
 
     override fun decodeImageBitmap(bytes: ByteArray): ImageBitmap =
@@ -154,7 +154,7 @@ internal object SkikoGraphics : PlatformGraphics {
         tileModeX: TileMode,
         tileModeY: TileMode,
     ): androidx.compose.ui.graphics.Shader =
-        image.asSkiaBitmap()
+        image.internalSkiaBitmap()
             .makeShader(tileModeX.toSkiaTileMode(), tileModeY.toSkiaTileMode())
             .asComposeShader()
 

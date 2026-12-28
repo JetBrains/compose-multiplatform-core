@@ -275,5 +275,5 @@ fun BufferedImage.toComposeImageBitmap(): ImageBitmap {
     val bitmap = Bitmap()
     bitmap.allocPixels(ImageInfo.makeS32(width, height, ColorAlphaType.UNPREMUL))
     bitmap.installPixels(pixels)
-    return bitmap.asComposeImageBitmap()
+    return bitmap.asOwnedComposeImageBitmap()
 }
