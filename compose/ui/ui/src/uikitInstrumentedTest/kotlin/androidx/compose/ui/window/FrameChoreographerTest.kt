@@ -30,12 +30,15 @@ import androidx.compose.ui.test.UIKitInstrumentedTest
 import androidx.compose.ui.test.runUIKitInstrumentedTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import platform.Foundation.NSTimeInterval
 import platform.UIKit.UIWindow
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_main_queue
 
 class FrameChoreographerTest {
 
@@ -232,6 +235,77 @@ class FrameChoreographerTest {
         }
 
         assertEquals(listOf("effectStart", "effectEnd", "action"), log)
+    }
+
+    @Test
+    fun testVoteFrameRateAppliesCoalescedVotesWithoutNextTick() = runUIKitInstrumentedTest {
+        setContent { Box(Modifier.fillMaxSize()) }
+        val choreographer = assertNotNull(frameChoreographer, "frameChoreographer is null")
+        settleChoreographer()
+        assertTrue(choreographer.isDisplayLinkPaused)
+
+        val listener = CountingListener()
+        choreographer.addListener(listener)
+        try {
+            choreographer.voteFrameRate(frameRate = 30f, frameRateCategory = 0f)
+            waitUntil { choreographer.preferredFramesPerSecond == 30L }
+
+            choreographer.voteFrameRate(frameRate = 45f, frameRateCategory = 0f)
+            choreographer.voteFrameRate(frameRate = 30f, frameRateCategory = 0f)
+            waitUntil { choreographer.preferredFramesPerSecond == 45L }
+
+            assertEquals(0, listener.displayLinkCount)
+            assertTrue(choreographer.isDisplayLinkPaused)
+        } finally {
+            choreographer.removeListener(listener)
+        }
+    }
+
+    @Test
+    fun testDisposeSkipsPendingFrameRateUpdateAndRemainingListeners() = runUIKitInstrumentedTest {
+        setContent { Box(Modifier.fillMaxSize()) }
+
+        val windowScene = assertNotNull(appDelegate.window()?.windowScene)
+        val anotherWindow = UIWindow(windowScene = windowScene)
+        val anotherChoreographer = FrameChoreographer.choreographerForWindow(anotherWindow)
+        val initialFps = anotherChoreographer.preferredFramesPerSecond
+        assertNotEquals(30L, initialFps)
+        assertNotEquals(15L, initialFps)
+
+        var outOfFrameAfterDisposeCount = 0
+        var didDrainMainQueueAfterDispose = false
+        val secondListener = CountingListener()
+        val disposingListener = object : FrameChoreographer.Listener {
+            override fun onDisplayLinkTick() {
+                anotherChoreographer.voteFrameRate(frameRate = 30f, frameRateCategory = 0f)
+                anotherChoreographer.dispose()
+                anotherChoreographer.voteFrameRate(frameRate = 15f, frameRateCategory = 0f)
+                dispatch_async(dispatch_get_main_queue()) {
+                    didDrainMainQueueAfterDispose = true
+                }
+            }
+
+            override fun onOutOfFrame(
+                lastFrameTimestamp: NSTimeInterval,
+                targetTimestamp: NSTimeInterval
+            ) {
+                outOfFrameAfterDisposeCount++
+            }
+        }
+
+        try {
+            anotherChoreographer.addListener(disposingListener)
+            anotherChoreographer.addListener(secondListener)
+            anotherChoreographer.requestFrame()
+            waitUntil { didDrainMainQueueAfterDispose }
+
+            assertEquals(initialFps, anotherChoreographer.preferredFramesPerSecond)
+            assertEquals(0, outOfFrameAfterDisposeCount)
+            assertEquals(0, secondListener.displayLinkCount)
+            assertEquals(0, secondListener.outOfFrameCount)
+        } finally {
+            FrameChoreographer.disposeForWindow(anotherWindow)
+        }
     }
 
     private fun UIKitInstrumentedTest.settleChoreographer() {

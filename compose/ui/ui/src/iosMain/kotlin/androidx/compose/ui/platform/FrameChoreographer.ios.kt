@@ -20,7 +20,6 @@ import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.TestOnly
 import androidx.compose.ui.node.WeakReference
 import androidx.compose.ui.uikit.toNanoSeconds
-import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.window.DisplayLinkFrameRate
 import androidx.compose.ui.window.IosOutOfFrameExecutor
 import androidx.compose.ui.window.ReduceMotionStatusListener
@@ -186,8 +185,12 @@ internal class FrameChoreographer private constructor(
     private val pendingListenersToAdd = mutableListOf<Listener>()
     private val pendingListenersToRemove = mutableListOf<Listener>()
 
+    private var isDisposed = false
+
     @TestOnly
     fun dispose() {
+        if (isDisposed) return
+        isDisposed = true
         displayLink.invalidate()
         foregroundStateListener.dispose()
         reduceMotionStatusListener.dispose()
@@ -210,17 +213,33 @@ internal class FrameChoreographer private constructor(
     }
 
     fun addListener(listener: Listener) {
+        if (isDisposed) return
         pendingListenersToAdd.add(listener)
         pendingListenersToRemove.remove(listener)
     }
 
     fun removeListener(listener: Listener) {
+        if (isDisposed) return
         pendingListenersToRemove.add(listener)
         pendingListenersToAdd.remove(listener)
     }
 
+    private var isFrameRateUpdateScheduled = false
+
     fun voteFrameRate(frameRate: Float, frameRateCategory: Float) {
+        if (isDisposed) return
         displayLinkFrameRate.voteFrameRate(frameRate, frameRateCategory)
+        scheduleFrameRateUpdateIfNeeded()
+    }
+
+    private fun scheduleFrameRateUpdateIfNeeded() {
+        if (isFrameRateUpdateScheduled || displayLinkFrameRate.frameRateVote.isNaN()) return
+        isFrameRateUpdateScheduled = true
+        dispatch_async(dispatch_get_main_queue()) {
+            isFrameRateUpdateScheduled = false
+            if (isDisposed) return@dispatch_async
+            displayLinkFrameRate.updateFrameRateIfNeeded()
+        }
     }
 
     private var reentrancyDepth = 0
@@ -337,6 +356,7 @@ internal class FrameChoreographer private constructor(
 
     private var advancedFramesCount = FramesToAdvanceAfterInvalidation
     fun requestFrame() {
+        if (isDisposed) return
         advancedFramesCount = FramesToAdvanceAfterInvalidation
         if (isSceneInForeground) {
             displayLink.paused = false
@@ -354,6 +374,7 @@ internal class FrameChoreographer private constructor(
         get() = displayLink.targetTimestamp - displayLink.timestamp
 
     private fun onDisplayLinkTick() {
+        if (isDisposed) return
         val lastFrameTimestamp = displayLink.timestamp
         val targetTimestamp = displayLink.targetTimestamp
 
@@ -362,17 +383,26 @@ internal class FrameChoreographer private constructor(
 
         applyPendingListeners()
         dispatch_async(dispatch_get_main_queue()) {
+            if (isDisposed) return@dispatch_async
             outOfFrameExecutor.onFrameEnd()
 
             applyPendingListenersToRemove()
-            listeners.fastForEach { it.onOutOfFrame(lastFrameTimestamp, targetTimestamp) }
+            var index = 0
+            while (!isDisposed && index < listeners.size) {
+                listeners[index++].onOutOfFrame(lastFrameTimestamp, targetTimestamp)
+            }
         }
-        listeners.fastForEach { it.onDisplayLinkTick() }
+        var index = 0
+        while (!isDisposed && index < listeners.size) {
+            listeners[index++].onDisplayLinkTick()
+        }
+        if (isDisposed) return
 
         advancedFramesCount--
 
         displayLinkFrameRate.updateFrameRateIfNeeded()
         performRecomposerFrameIfNeeded()
+        if (isDisposed) return
         if (advancedFramesCount <= 0 && ongoingActivitiesCount == 0) {
             advancedFramesCount = 0
             displayLink.paused = true
