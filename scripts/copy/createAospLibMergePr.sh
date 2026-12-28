@@ -375,7 +375,7 @@ Version:               $VERSION (from redirectversions.toml commit $VERSION_COMM
 Previous PR:           #$PREVIOUS_PR "$PREV_TITLE"
   previous AOSP:       $PREV_AOSP (from the PR body)
   previous copy source: $PREV_COPY (from the PR head branch)
-Review list:           $(echo "$COMMIT_LIST" | wc -l | tr -d ' ') commits
+Review list:           $(printf '%s' "$COMMIT_LIST" | grep -c . || true) commits
 
 === PR title ===
 $TITLE
