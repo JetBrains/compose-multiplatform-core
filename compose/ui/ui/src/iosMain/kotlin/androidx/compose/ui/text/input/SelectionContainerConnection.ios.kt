@@ -29,14 +29,16 @@ import platform.UIKit.UIView
 internal class SelectionContainerConnection(
     coroutineScope: CoroutineScope,
     viewConfiguration: ViewConfiguration,
-    focusManager: () -> ComposeSceneFocusManager?
+    focusManager: () -> ComposeSceneFocusManager?,
+    onEditMenuHidden: () -> Unit
 ) : ComposeTextInputConnection(
     inactiveTextEditingDelegate = DetachedTextEditingDelegate(),
     updateView = {},
     coroutineScope = coroutineScope,
     viewConfiguration = viewConfiguration,
     focusedViewsList = null,
-    focusManager = focusManager
+    focusManager = focusManager,
+    onEditMenuHidden = onEditMenuHidden
 ) {
     private val keyboardlessInputTraits = object : SkikoUITextInputTraits {
         val emptyInputView = UIView(frame = CGRectZero.readValue())

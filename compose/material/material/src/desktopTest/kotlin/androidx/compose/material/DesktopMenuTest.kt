@@ -281,7 +281,7 @@ class DesktopMenuTest {
             rightClick(Offset(10f, 10f))
         }
 
-        assertThat(state.status == DropdownMenuState.Status.Open(Offset(10f, 10f)))
+        assertThat(state.status).isEqualTo(DropdownMenuState.Status.Open(Offset(10f, 10f)))
     }
 
     @Suppress("DEPRECATION")
@@ -304,7 +304,7 @@ class DesktopMenuTest {
             rightClick(Offset(10f, 10f))
         }
 
-        assertThat(state.status == DropdownMenuState.Status.Closed)
+        assertThat(state.status).isEqualTo(DropdownMenuState.Status.Closed)
     }
 
     @Suppress("DEPRECATION")

@@ -1415,14 +1415,13 @@ class ScrollableTest {
             }
         }
         onNodeWithTag(scrollableBoxTag).performSemanticsAction(ScrollBy) {
-            it.invoke(200f, 0f)
+            val _ = it.invoke(200f, 0f)
         }
 
         runOnIdle {
             assertThat(innerDrag).isGreaterThan(0f)
             assertThat(outerDrag).isGreaterThan(0f)
             assertThat(innerDrag).isEqualTo(outerDrag)
-            innerDrag
         }
     }
 
@@ -1465,14 +1464,13 @@ class ScrollableTest {
         }
 
         onNodeWithTag(scrollableBoxTag).performSemanticsAction(ScrollBy) {
-            it.invoke(0f, 200f)
+            val _ = it.invoke(0f, 200f)
         }
 
         runOnIdle {
             assertThat(innerDrag).isGreaterThan(0f)
             assertThat(outerDrag).isGreaterThan(0f)
             assertThat(innerDrag).isEqualTo(outerDrag)
-            innerDrag
         }
     }
 

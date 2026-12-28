@@ -158,6 +158,7 @@ internal class ComposeSceneMediator(
 
     skiaLayerComponentFactory: (ComposeSceneMediator) -> SkiaLayerComponent,
     composeSceneFactory: (ComposeSceneMediator) -> ComposeScene,
+    onHasInteropViewsChanged: (hasInteropViews: Boolean) -> Unit = {},
 ) : SkikoRenderDelegate {
     private var isDisposed = false
     private var isComponentAttached = false
@@ -240,7 +241,8 @@ internal class ComposeSceneMediator(
     private val interopContainer = SwingInteropContainer(
         root = container,
         placeInteropAbove = shouldPlaceInteropAbove,
-        requestRedraw = ::onComposeInvalidation
+        requestRedraw = ::onComposeInvalidation,
+        onHasInteropViewsChanged = onHasInteropViewsChanged,
     )
 
     private val interopContainerListener = object : ContainerListener {

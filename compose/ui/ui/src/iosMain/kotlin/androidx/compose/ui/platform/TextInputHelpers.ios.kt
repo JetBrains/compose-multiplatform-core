@@ -336,6 +336,13 @@ internal fun TextEditingDelegate.selectTextNearCursor() {
     val selection = getSelectedTextRange() ?: return
     val text = textInRange(TextRange(0, endOfDocument())) ?: return
 
+    if (inputTraits.isSecureTextEntry()) {
+        val range = TextRange(0, text.length)
+        if (range == selection) return
+        setSelectedTextRange(range)
+        return
+    }
+
     val range = wordSelectionRangeForCursor(text, selection.start) ?: return
     if (range == selection) return
 
@@ -500,8 +507,27 @@ private fun Char.isNewLineCharacter(): Boolean =
 
 internal class TextInputStringTokenizer(
     textInput: UIResponder,
+    private val isSecureTextEntry: () -> Boolean = { false },
     val getString: () -> String?
 ): CMPTextInputStringTokenizer(textInput) {
+
+    override fun rangeEnclosingPosition(
+        position: UITextPosition,
+        withGranularity: UITextGranularity,
+        inDirection: UITextDirection
+    ): UITextRange? {
+        // A secure field does not reveal its words: like a secure UITextField, every text unit
+        // larger than a character spans the whole text, so a double tap selects all of it.
+        // The system tokenizer finds no range at all in a secure text input.
+        val length = getString()?.length ?: 0
+        if (isSecureTextEntry() &&
+            withGranularity != UITextGranularity.UITextGranularityCharacter &&
+            length > 0
+        ) {
+            return TextInputRange(0, length)
+        }
+        return super.rangeEnclosingPosition(position, withGranularity, inDirection)
+    }
 
     override fun positionFromPosition(
         position: UITextPosition,

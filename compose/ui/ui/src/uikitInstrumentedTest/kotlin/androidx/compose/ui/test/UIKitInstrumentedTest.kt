@@ -846,7 +846,7 @@ internal class UIKitInstrumentedTest(
     fun AccessibilityTestNode.characterPosition(offset: Int): DpOffset {
         val node = semanticsNode
         val results = mutableListOf<TextLayoutResult>()
-        node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
+        val _ = node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
         val layout = results.firstOrNull()
             ?: error("Node with testTag \"$identifier\" has no GetTextLayoutResult action (not a text field?).")
         val caret = layout.getCursorRect(offset)

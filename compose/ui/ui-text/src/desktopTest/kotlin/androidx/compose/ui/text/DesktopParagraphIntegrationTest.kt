@@ -2290,7 +2290,7 @@ class DesktopParagraphIntegrationTest : SkikoComposeTestBase() {
             val fontSize = 20.sp
             val fontSizeInPx = fontSize.toPx()
 
-            texts.map { text ->
+            texts.forEach { text ->
                 val layoutWidth = (text.length + 2) * fontSizeInPx
                 val paragraph =
                     simpleParagraph(
@@ -2311,7 +2311,7 @@ class DesktopParagraphIntegrationTest : SkikoComposeTestBase() {
             val fontSize = 20.sp
             val fontSizeInPx = fontSize.toPx()
 
-            texts.map { text ->
+            texts.forEach { text ->
                 val layoutWidth = (text.length + 2) * fontSizeInPx
                 val paragraph =
                     simpleParagraph(
@@ -2332,7 +2332,7 @@ class DesktopParagraphIntegrationTest : SkikoComposeTestBase() {
             val fontSize = 20.sp
             val fontSizeInPx = fontSize.toPx()
 
-            texts.map { text ->
+            texts.forEach { text ->
                 val layoutWidth = (text.length + 2) * fontSizeInPx
                 val paragraph =
                     simpleParagraph(

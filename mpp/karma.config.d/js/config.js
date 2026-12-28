@@ -82,13 +82,16 @@ const KarmaWebpackOutputPlugin = {
 config.plugins.push(KarmaWebpackOutputPlugin);
 config.frameworks.push("webpack-output");
 
+const sampleFont = path.resolve(rootPath, "testutils/testutils-fonts/src/commonMain/resources/font/sample_font.ttf");
 config.files.push(
+    {pattern: sampleFont, included: false, served: true, watched: false},
     {pattern: path.resolve(basePath, "kotlin", "skiko.wasm"), included: false, served: true, watched: false},
     {pattern: path.resolve(basePath, "kotlin", "skiko.mjs"), included: false, served: true, watched: false, type: 'module'},
     {pattern: path.resolve(basePath, "kotlin", "js-skiko-reexport-symbols.mjs"), included: false, served: true, watched: false, type: 'module'},
 );
 
 config.proxies = {
+    "/sample_font.ttf": sampleFont,
     "/skiko.mjs": path.resolve(basePath, "kotlin", "skiko.mjs"),
     "/skiko.wasm": path.resolve(basePath, "kotlin", "skiko.wasm"),
     "/js-skiko-reexport-symbols.mjs": path.resolve(basePath, "kotlin", "js-skiko-reexport-symbols.mjs"),

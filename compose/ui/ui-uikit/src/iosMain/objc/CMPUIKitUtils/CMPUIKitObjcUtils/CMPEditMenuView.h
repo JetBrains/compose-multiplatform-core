@@ -40,6 +40,9 @@
 
 - (void)hideEditMenu;
 
+/// Called when UIKit finishes dismissing the edit menu.
+- (void)editMenuHidden;
+
 - (NSTimeInterval)editMenuDelay;
 
 - (UIView *)inputView;

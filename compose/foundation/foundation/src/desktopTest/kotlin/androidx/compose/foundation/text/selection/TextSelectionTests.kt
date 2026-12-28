@@ -95,7 +95,7 @@ class TextSelectionTests {
 
         Truth.assertThat(state.value.selection).isEqualTo(TextRange(0, 0))
 
-        semanticNodeContext.invoke(textField, state)
+        val _ = semanticNodeContext.invoke(textField, state)
     }
 
 

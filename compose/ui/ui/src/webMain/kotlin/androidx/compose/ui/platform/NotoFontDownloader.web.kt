@@ -17,10 +17,13 @@
 package androidx.compose.ui.platform
 
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.platform.Font
+import androidx.compose.ui.text.platform.Typeface
 import kotlin.collections.plusAssign
 import kotlinx.browser.window
-import org.jetbrains.skiko.loadBytesFromPath
+import org.jetbrains.skia.FontMgr
+import org.jetbrains.skia.impl.use
+import org.jetbrains.skiko.InternalSkikoApi
+import org.jetbrains.skiko.loadResourceDataFromPath
 
 /**
  * Idea and some implementation details are adapted from
@@ -32,13 +35,16 @@ internal class NotoFontDownloader(
     private val codePointsWithNoKnownFont = mutableSetOf<Int>()
     private val codePointToComponents by lazy { UnicodePropertyLookup.create() }
 
+    @OptIn(InternalSkikoApi::class)
     override suspend fun downloadFallbackFont(codepoints: Set<Int>): List<FontFamily> {
         val fontsToDownload = getFontsToDownload(codepoints)
         val fonts = fontsToDownload.map { font ->
             val fontUrl = fontFallbackUrl + font.font.url
             try {
-                val bytes = loadBytesFromPath(fontUrl)
-                FontFamily(Font(font.font.name, bytes))
+                val typeface = loadResourceDataFromPath(fontUrl).use { data ->
+                    FontMgr.default.makeFromData(data) ?: error("Invalid fallback font")
+                }
+                FontFamily(Typeface(typeface, alias = font.font.name))
             } catch (e: Throwable) {
                 println("Failed to download fallback font [$fontUrl]: $e")
                 null

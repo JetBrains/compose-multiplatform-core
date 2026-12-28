@@ -108,7 +108,8 @@ internal fun installFallbackFontDownloader(fontFallbackUrl: String?) {
             onFontsLoaded = { fonts ->
                 if (fonts.isNotEmpty()) {
                     for (font in fonts) {
-                        fontFamilyResolver.preload(font)
+                        // preload skips loaded typefaces. Resolving registers them for Skia fallback.
+                        fontFamilyResolver.resolve(font)
                     }
                     WebUnresolvedSymbolsRegistry.onNewFontInstalled()
                 }

@@ -194,6 +194,10 @@ internal fun getUITextInputTraits(currentImeOptions: ImeOptions?) =
                 return it
             }
 
+            if (isSecureTextEntry()) {
+                return UITextAutocorrectionType.UITextAutocorrectionTypeNo
+            }
+
             return when (currentImeOptions?.autoCorrect) {
                 true -> UITextAutocorrectionType.UITextAutocorrectionTypeYes
                 false -> UITextAutocorrectionType.UITextAutocorrectionTypeNo
@@ -204,6 +208,10 @@ internal fun getUITextInputTraits(currentImeOptions: ImeOptions?) =
         override fun spellCheckingType(): UITextSpellCheckingType {
             currentImeOptions?.platformImeOptions?.spellCheckingType?.let {
                 return it
+            }
+
+            if (isSecureTextEntry()) {
+                return UITextSpellCheckingType.UITextSpellCheckingTypeNo
             }
 
             return when (currentImeOptions?.autoCorrect) {

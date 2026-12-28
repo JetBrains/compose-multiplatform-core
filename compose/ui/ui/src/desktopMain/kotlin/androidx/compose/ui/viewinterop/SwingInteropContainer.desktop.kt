@@ -113,11 +113,14 @@ private class ScheduledUpdatesSwapchain(
  * @param requestRedraw Function to request a redraw. It's needed because executing scheduled
  * updates is tied to the draw loop and update doesn't necessary trigger an invalidation causing
  * a redraw, so we need to request it explicitly.
+ * @param onHasInteropViewsChanged Called on the EDT when the first interop view is added to
+ * [root], or the last one is removed from it.
  */
 internal class SwingInteropContainer(
     override val root: InteropViewGroup,
     placeInteropAbove: Boolean,
-    requestRedraw: () -> Unit
+    requestRedraw: () -> Unit,
+    private val onHasInteropViewsChanged: (hasInteropViews: Boolean) -> Unit,
 ) : InteropContainer {
 
     /**
@@ -147,6 +150,8 @@ internal class SwingInteropContainer(
     }
 
     private val scheduledUpdatesSwapchain = ScheduledUpdatesSwapchain(requestRedraw)
+
+    private var interopViewCount = 0
 
     override fun contains(holder: InteropViewHolder): Boolean =
         interopComponents.contains(holder.group)
@@ -213,6 +218,7 @@ internal class SwingInteropContainer(
             val awtIndex = lastInteropIndex - interopComponentsBelowCount
             if (isNewInteropView) {
                 holder.insertInteropView(root = root, index = awtIndex)
+                onInteropViewAdded()
             } else {
                 holder.changeInteropViewIndex(root = root, index = awtIndex)
             }
@@ -222,12 +228,27 @@ internal class SwingInteropContainer(
     override fun unplace(holder: InteropViewHolder) {
         scheduleUpdate {
             holder.removeInteropView(root = root)
+            onInteropViewRemoved()
         }
 
         interopComponents.remove(holder.group)
 
         if (interopComponents.isEmpty()) {
             snapshotObserver.stop()
+        }
+    }
+
+    private fun onInteropViewAdded() {
+        interopViewCount++
+        if (interopViewCount == 1) {
+            onHasInteropViewsChanged(true)
+        }
+    }
+
+    private fun onInteropViewRemoved() {
+        interopViewCount--
+        if (interopViewCount == 0) {
+            onHasInteropViewsChanged(false)
         }
     }
 
