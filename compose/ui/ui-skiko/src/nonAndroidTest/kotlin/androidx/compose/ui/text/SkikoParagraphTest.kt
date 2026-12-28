@@ -55,6 +55,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlinx.test.IgnoreJsTarget
 import kotlinx.test.IgnoreWasmTarget
@@ -697,6 +698,63 @@ class SkikoParagraphTest {
         layouter.layoutParagraph(maxWidthConstraint.toFloat())
         layouter.setBrush(gradient2, size, alpha = 0.5f)
         assertTrue(layouter.needsForegroundUpdate)
+    }
+
+    @Test
+    fun layoutParagraph_cachesWidthOnInitialBuild() {
+        val layouter =
+            (simpleIntrinsics("Lorem ipsum", TextStyle()) as SkikoParagraphIntrinsics).layouter()
+        layouter.setParagraphStyle(maxLines = 1, ellipsis = "\u2026")
+
+        val paragraph = layouter.layoutParagraph(100f)
+        assertEquals(100f, paragraph.maxWidth)
+
+        // Mutate the underlying SkParagraph directly so a cache hit at 100f stays at 200f
+        paragraph.layout(200f)
+        assertEquals(200f, paragraph.maxWidth)
+
+        val cached = layouter.layoutParagraph(100f)
+        assertSame(paragraph, cached)
+        assertEquals(200f, cached.maxWidth)
+
+        val relaidOut = layouter.layoutParagraph(150f)
+        assertSame(paragraph, relaidOut)
+        assertEquals(150f, relaidOut.maxWidth)
+
+        layouter.setParagraphStyle(maxLines = 2, ellipsis = "\u2026")
+        val rebuilt = layouter.layoutParagraph(100f)
+        assertEquals(100f, rebuilt.maxWidth)
+        assertEquals(150f, layouter.layoutParagraph(150f).maxWidth)
+    }
+
+    @Test
+    fun layoutParagraph_cachesInfiniteWidth() {
+        val layouter =
+            (simpleIntrinsics("Lorem ipsum", TextStyle()) as SkikoParagraphIntrinsics).layouter()
+
+        val paragraph = layouter.layoutParagraph(Float.POSITIVE_INFINITY)
+        assertEquals(Float.POSITIVE_INFINITY, paragraph.maxWidth)
+
+        paragraph.layout(200f)
+        assertEquals(200f, paragraph.maxWidth)
+
+        val cached = layouter.layoutParagraph(Float.POSITIVE_INFINITY)
+        assertSame(paragraph, cached)
+        assertEquals(200f, cached.maxWidth)
+    }
+
+    @Test
+    fun layoutParagraph_restoresLineCountAfterRebuildAtNarrowerWidth() {
+        val intrinsics = simpleIntrinsics(
+            "One two three four five six seven eight",
+            TextStyle(fontSize = 16.sp)
+        )
+        val layouter = (intrinsics as SkikoParagraphIntrinsics).layouter()
+        assertEquals(1, layouter.layoutParagraph(400f).lineNumber)
+
+        layouter.setParagraphStyle(maxLines = 4, ellipsis = "…")
+        assertTrue(layouter.layoutParagraph(80f).lineNumber > 1)
+        assertEquals(1, layouter.layoutParagraph(400f).lineNumber)
     }
 
     private fun decoratedParagraph() = simpleParagraph(
