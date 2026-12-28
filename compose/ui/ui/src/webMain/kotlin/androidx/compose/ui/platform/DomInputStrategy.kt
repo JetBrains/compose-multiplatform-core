@@ -202,6 +202,7 @@ internal class DomInputStrategy(
         document.removeEventListener("selectionchange", selectionChangeListener)
         htmlInput.removeEventListener("selectionchange", selectionChangeListener)
         selectionChangeListener = null
+        nativeInputEventsProcessor.dispose()
     }
 
     @OptIn(ExperimentalWasmJsInterop::class)

@@ -24,6 +24,7 @@ import androidx.compose.ui.events.compositionStart
 import androidx.compose.ui.events.eventKeyCode
 import androidx.compose.ui.events.eventsSequence
 import androidx.compose.ui.events.keyEvent
+import androidx.compose.ui.focus.FocusRequester
 import kotlin.test.Test
 import kotlin.test.assertIs
 import org.w3c.dom.HTMLDivElement
@@ -352,6 +353,36 @@ internal interface AndroidCompositeInput : СompositeInputTestSpec {
             beforeInput("insertCompositionText", compositionKey),
             keyEvent(inputKey, type = "keyup"),
         )
+    }
+
+    @Test
+    fun `moving focus during composition keeps the text once`() = runApplicationTest {
+        val focusRequester1 = FocusRequester()
+        val focusRequester2 = FocusRequester()
+        val inputHolder1 = createTestInputState()
+        val inputHolder2 = createTestInputState()
+
+        createComposeWindow {
+            inputHolder1.createBasicTextField(focusRequester1)
+            inputHolder2.createBasicTextField(focusRequester2)
+        }
+
+        focusRequester1.requestFocus()
+        val htmlInput1 = waitForHtmlInput()
+        awaitAnimationFrame()
+
+        compositionStartFromInput("d", "안").sendToHtmlInput()
+        inputHolder1.awaitAndAssertTextEquals("안")
+
+        focusRequester2.requestFocus()
+        // the browser ends the composition when the element loses focus
+        dispatchEvents(htmlInput1, compositionEnd("안"))
+        awaitAnimationFrame()
+        awaitAnimationFrame()
+        awaitIdle()
+
+        inputHolder1.awaitAndAssertTextEquals("안")
+        inputHolder2.awaitAndAssertTextEquals("")
     }
 
     @Test
