@@ -21,6 +21,7 @@ import androidx.compose.ui.input.key.toComposeEvent
 import androidx.compose.ui.text.input.BackspaceCommand
 import androidx.compose.ui.text.input.CommitTextCommand
 import androidx.compose.ui.text.input.DeleteSurroundingTextCommand
+import androidx.compose.ui.text.input.FinishComposingTextCommand
 import androidx.compose.ui.text.input.SetComposingTextCommand
 import androidx.compose.ui.text.input.SetSelectionCommand
 import androidx.compose.ui.text.input.TextFieldValue
@@ -51,6 +52,8 @@ internal abstract class NativeInputEventsProcessor(
     @get:TestOnly
     @set:TestOnly
     internal var isCheckpointScheduled = false
+
+    private var isDisposed = false
 
     internal var lastCompositionEndTimestamp = 0.0 // Double because of k/wasm where Number.toLong() leads to a compilation error
 
@@ -112,7 +115,16 @@ internal abstract class NativeInputEventsProcessor(
 
                 "compositionend" -> {
                     lastCompositionEndTimestamp = timestamp
-                    composeSender.sendEditCommand(CommitTextCommand((evt as CompositionEvent).data, 1))
+                    composeSender.sendEditCommand(
+                        if (isDisposed) {
+                            // The browser ends the composition because the element lost focus.
+                            // The text is already in the field, and the field may have committed
+                            // it, so a CommitTextCommand could insert it for the second time.
+                            FinishComposingTextCommand()
+                        } else {
+                            CommitTextCommand((evt as CompositionEvent).data, 1)
+                        }
+                    )
                 }
 
                 "beforeinput" -> {
@@ -169,6 +181,14 @@ internal abstract class NativeInputEventsProcessor(
         if (editCommands.isNotEmpty()) {
             composeSender.sendEditCommand(editCommands)
         }
+    }
+
+    /**
+     * Call it when the input session ends. The events that are already collected, and those that
+     * the browser sends while the element loses focus, are still processed.
+     */
+    fun dispose() {
+        isDisposed = true
     }
 
     internal fun registerEvent(event: UIEvent) {
