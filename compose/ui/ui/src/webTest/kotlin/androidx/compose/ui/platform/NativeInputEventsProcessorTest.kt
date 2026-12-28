@@ -748,4 +748,78 @@ class NativeInputEventsProcessorTest {
         assertEquals(2, communicator.editCommands.size)
     }
 
+    // The Enter of Gboard ends the composition and breaks the line, all in one frame
+    @Test
+    fun enter_that_ends_composition_and_breaks_the_line_is_sent_after_the_text() {
+        for (isEnterComposing in listOf(false, true)) {
+            val log = mutableListOf<String>()
+            val communicator = object : MockComposeCommandCommunicator() {
+                override fun sendEditCommand(commands: List<EditCommand>) {
+                    super.sendEditCommand(commands)
+                    commands.filterIsInstance<CommitTextCommand>().forEach { log.add(it.text) }
+                }
+
+                override fun sendKeyboardEvent(keyboardEvent: KeyEvent): Boolean {
+                    log.add(((keyboardEvent.nativeKeyEvent as InternalKeyEvent).nativeEvent as KeyboardEvent).key)
+                    return super.sendKeyboardEvent(keyboardEvent)
+                }
+            }
+            val processor = TestNativeInputEventsProcessor(communicator)
+
+            val enter = keyEvent("Enter", code = "Enter", keyCode = 13, isComposing = isEnterComposing)
+            val events = if (isEnterComposing) {
+                listOf(enter, compositionEnd("밥"))
+            } else {
+                listOf(compositionEnd("밥"), enter)
+            }
+            events.forEach { processor.registerEvent(it) }
+            processor.registerEvent(beforeInput("insertParagraph", null))
+            processor.manuallyRunCheckpoint(communicator.currentTextFieldValue())
+
+            assertEquals(listOf("밥", "Enter"), log, "isComposing = $isEnterComposing")
+        }
+    }
+
+    // macOS reports the key twice: for the input method, and then for the line break
+    @Test
+    fun enter_reported_twice_at_the_end_of_composition_breaks_the_line_once() {
+        val communicator = MockComposeCommandCommunicator()
+        val processor = TestNativeInputEventsProcessor(communicator)
+
+        processor.registerEvent(keyEvent("Enter", code = "Enter", keyCode = 229, isComposing = true))
+        processor.registerEvent(compositionEnd("밥"))
+        processor.registerEvent(keyEvent("Enter", code = "Enter", keyCode = 13))
+        processor.registerEvent(beforeInput("insertParagraph", null))
+        processor.manuallyRunCheckpoint(communicator.currentTextFieldValue())
+
+        assertEquals(1, communicator.keyboardEvents.size)
+    }
+
+    // Japanese and Chinese input methods use Enter to accept the text. No line break follows.
+    @Test
+    fun enter_that_only_ends_composition_is_not_sent() {
+        for (keyCode in listOf(229, 13)) {
+            val communicator = MockComposeCommandCommunicator()
+            val processor = TestNativeInputEventsProcessor(communicator)
+
+            processor.registerEvent(keyEvent("Enter", code = "Enter", keyCode = keyCode, isComposing = true))
+            processor.registerEvent(compositionEnd("漢字"))
+            processor.manuallyRunCheckpoint(communicator.currentTextFieldValue())
+
+            assertEquals("漢字", communicator.currentTextFieldValue().text)
+            assertEquals(0, communicator.keyboardEvents.size)
+        }
+    }
+
+    @Test
+    fun enter_outside_composition_is_sent_once() {
+        val communicator = MockComposeCommandCommunicator()
+        val processor = TestNativeInputEventsProcessor(communicator)
+
+        processor.registerEvent(keyEvent("Enter", code = "Enter", keyCode = 13))
+        processor.registerEvent(beforeInput("insertParagraph", null))
+        processor.manuallyRunCheckpoint(communicator.currentTextFieldValue())
+
+        assertEquals(1, communicator.keyboardEvents.size)
+    }
 }

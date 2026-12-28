@@ -140,7 +140,7 @@ internal class DomInputStrategy(
                 // If the browser applies them natively, it splits the contenteditable content
                 // into several nodes (Safari inserts <br> and wraps the rest into a <div>),
                 // which breaks the offset math relying on a single text node.
-                if (inputExt.inputType == "insertParagraph" || inputExt.inputType == "insertLineBreak") {
+                if (inputExt.isLineBreak) {
                     evt.preventDefault()
                 }
 
@@ -257,6 +257,9 @@ internal external interface StaticRange : JsAny {
 
 
 internal inline fun UIEvent.asInputEventExt(): InputEventExt =  unsafeCast<InputEventExt>()
+
+internal val InputEventExt.isLineBreak: Boolean
+    get() = inputType == "insertParagraph" || inputType == "insertLineBreak"
 
 private fun ImeOptions.createDomElement(): HTMLElement {
     val htmlElement = document.createElement(
