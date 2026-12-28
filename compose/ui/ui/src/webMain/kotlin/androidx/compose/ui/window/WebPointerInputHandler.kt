@@ -22,6 +22,8 @@ import androidx.collection.mutableIntObjectMapOf
 import androidx.collection.mutableIntSetOf
 import androidx.compose.ui.events.EventTargetListener
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isFinite
+import androidx.compose.ui.input.pointer.HistoricalChange
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerId
@@ -31,11 +33,14 @@ import androidx.compose.ui.input.pointer.composeButton
 import androidx.compose.ui.input.pointer.composeButtons
 import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.scene.ComposeScenePointer
-import androidx.compose.ui.scene.PointerEventResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.util.fastForEach
 import kotlin.js.ExperimentalWasmJsInterop
+import kotlin.js.JsArray
+import kotlin.js.get
 import kotlin.js.js
+import kotlin.js.length
+import kotlin.js.toDouble
 import org.w3c.dom.HTMLCanvasElement
 import org.w3c.dom.TouchEvent
 import org.w3c.dom.events.Event
@@ -210,10 +215,27 @@ internal abstract class WebPointerInputHandler(
     // It's a part of touch events preventDefault logic.
     private val activeTouchPointersConsumedMoves = mutableIntSetOf()
     private val reusableTouchPointerList = mutableListOf<ComposeScenePointer>()
-    private fun getActivePointers(): MutableList<ComposeScenePointer> {
+    private fun getActivePointers(
+        historicalPointerId: Int = -1,
+        historical: List<HistoricalChange> = emptyList(),
+    ): List<ComposeScenePointer> {
         reusableTouchPointerList.clear()
-        activeTouchPointers.forEachValue {
-            reusableTouchPointerList.add(it.composePointer)
+        activeTouchPointers.forEach { id, activePointer ->
+            val pointer = activePointer.composePointer
+            reusableTouchPointerList.add(
+                if (id == historicalPointerId && historical.isNotEmpty()) {
+                    ComposeScenePointer(
+                        id = pointer.id,
+                        position = pointer.position,
+                        pressed = pointer.pressed,
+                        type = pointer.type,
+                        pressure = pointer.pressure,
+                        historical = historical,
+                    )
+                } else {
+                    pointer
+                }
+            )
         }
         return reusableTouchPointerList
     }
@@ -236,8 +258,6 @@ internal abstract class WebPointerInputHandler(
         }
 
         val eventType = event.getPointerEventType()
-        var result: PointerEventResult? = null
-        var anyChangeConsumed = false
 
         if (isMouseEvent(event)) {
             beforePointerEvent(PointerType.Mouse)
@@ -260,7 +280,7 @@ internal abstract class WebPointerInputHandler(
             scene.sendPointerEvent(
                 eventType = eventType,
                 position = event.offset,
-                timeMillis = event.timeStamp.toInt().toLong(),
+                timeMillis = event.uptimeMillis,
                 buttons = event.composeButtons,
                 keyboardModifiers = PointerKeyboardModifiers(
                     isCtrlPressed = event.ctrlKey,
@@ -291,64 +311,69 @@ internal abstract class WebPointerInputHandler(
 
             keyboardModeState = KeyboardModeState.Virtual
 
-            val current: TouchEventWithContainerOffset
-            val active = activeTouchPointers[event.pointerId]
-            if (active == null) {
-                event.target?.let { setPointerCapture(it, event.pointerId) }
-                val containerOffset = canvas.getBoundingClientRect().let {
+            val containerOffset = activeTouchPointers[event.pointerId]?.containerOffset
+                ?: canvas.getBoundingClientRect().let {
+                    event.target?.let { target -> setPointerCapture(target, event.pointerId) }
                     Offset(it.left.toFloat(), it.top.toFloat())
                 }
-                current = TouchEventWithContainerOffset(event, containerOffset)
+
+            val coalescedEvents = if (eventType == PointerEventType.Move) {
+                getCoalescedEventsOrNull(event)
             } else {
-                current = TouchEventWithContainerOffset(event, active.containerOffset)
+                null
             }
-            activeTouchPointers[event.pointerId] = current
+            val coalescedCount = coalescedEvents?.length ?: 0
 
-            activeTouchOffset = current.composePointer.position
-
-            val pointers = getActivePointers()
-            val buttons = PointerButtons()
-            val keyboardModifiers = PointerKeyboardModifiers()
-
-            var coalescedEvents: List<PointerEvent>? = null
-            if (eventType == PointerEventType.Move) {
-                coalescedEvents = getCoalescedEvents(event).toList()
-            }
-
-            if (coalescedEvents != null && coalescedEvents.size > 1) {
-                var indexOfCurrentPointer = -1
-                for (index in pointers.indices) {
-                    if (pointers[index] == current.composePointer) {
-                        indexOfCurrentPointer = index
-                        break
-                    }
-                }
-
-                coalescedEvents.fastForEach { coalescedEvent ->
-                    val coalescedEventType = coalescedEvent.getPointerEventType()
-                    val sceneEvent =
-                        coalescedEvent.toScenePointerEvent(current.containerOffset, density)
-                    pointers[indexOfCurrentPointer] = sceneEvent
-                    result = scene.sendPointerEvent(
-                        eventType = coalescedEventType,
-                        pointers = pointers,
-                        buttons = buttons,
-                        keyboardModifiers = keyboardModifiers,
+            val anyChangeConsumed: Boolean
+            if (pointerType == PointerType.Stylus && coalescedCount > 1) {
+                // HistoricalChange does not carry pressure, so dispatch coalesced stylus samples
+                // individually to preserve intermediate pen pressure readings.
+                var consumed = false
+                for (i in 0 until coalescedCount) {
+                    val sample = coalescedEvents!![i] ?: continue
+                    val current = TouchEventWithContainerOffset(sample, containerOffset)
+                    activeTouchPointers[event.pointerId] = current
+                    activeTouchOffset = current.composePointer.position
+                    val result = scene.sendPointerEvent(
+                        eventType = sample.getPointerEventType(),
+                        pointers = getActivePointers(),
+                        buttons = PointerButtons(),
+                        keyboardModifiers = PointerKeyboardModifiers(),
                         scrollDelta = Offset.Zero,
-                        timeMillis = coalescedEvent.timeStamp.toInt().toLong(),
-                        nativeEvent = coalescedEvent,
+                        timeMillis = sample.uptimeMillis,
+                        nativeEvent = sample,
                         button = null
                     )
-                    anyChangeConsumed = anyChangeConsumed || result.anyChangeConsumed
+                    consumed = consumed || result.anyChangeConsumed
                 }
+                anyChangeConsumed = consumed
             } else {
-                result = scene.sendPointerEvent(
+                val sampleEvent = if (coalescedCount > 0) {
+                    coalescedEvents!![coalescedCount - 1] ?: event
+                } else {
+                    event
+                }
+                val current = TouchEventWithContainerOffset(sampleEvent, containerOffset)
+                activeTouchPointers[event.pointerId] = current
+                activeTouchOffset = current.composePointer.position
+
+                val historical = if (coalescedCount > 1) {
+                    coalescedEvents!!.toHistoricalChanges(coalescedCount, containerOffset, density)
+                } else {
+                    emptyList()
+                }
+                val pointers = getActivePointers(
+                    historicalPointerId = event.pointerId,
+                    historical = historical,
+                )
+
+                val result = scene.sendPointerEvent(
                     eventType = eventType,
                     pointers = pointers,
-                    buttons = buttons,
-                    keyboardModifiers = keyboardModifiers,
+                    buttons = PointerButtons(),
+                    keyboardModifiers = PointerKeyboardModifiers(),
                     scrollDelta = Offset.Zero,
-                    timeMillis = event.timeStamp.toInt().toLong(),
+                    timeMillis = sampleEvent.uptimeMillis,
                     nativeEvent = event,
                     button = null
                 )
@@ -452,8 +477,44 @@ private fun setPointerCapture(target: EventTarget, pointerId: Int) {
     js("try { target.setPointerCapture(pointerId) } catch (e) {}")
 }
 
-private fun getCoalescedEvents(pointerEvent: PointerEvent): JsArray<PointerEvent> =
-    js("pointerEvent.getCoalescedEvents ? pointerEvent.getCoalescedEvents() : []")
+private val Event.uptimeMillis: Long
+    get() = timeStamp.toDouble().let { if (it > 0.0 && it.isFinite()) it.toLong() else 0L }
+
+// language=js
+private fun getCoalescedEventsOrNull(pointerEvent: PointerEvent): JsArray<PointerEvent>? =
+    js("typeof pointerEvent.getCoalescedEvents === 'function' ? pointerEvent.getCoalescedEvents() : null")
+
+private fun PointerEvent.toSceneOffset(
+    containerOffset: Offset,
+    density: Density,
+): Offset = Offset(
+    x = (clientXOf(this).toFloat() - containerOffset.x) * density.density,
+    y = (clientYOf(this).toFloat() - containerOffset.y) * density.density
+)
+
+private fun JsArray<PointerEvent>.toHistoricalChanges(
+    coalescedCount: Int,
+    containerOffset: Offset,
+    density: Density,
+): List<HistoricalChange> {
+    val changes = ArrayList<HistoricalChange>(coalescedCount - 1)
+    for (i in 0 until coalescedCount - 1) {
+        val coalescedEvent = this[i] ?: continue
+        val position = coalescedEvent.toSceneOffset(containerOffset, density)
+        if (position.isFinite) {
+            changes.add(
+                HistoricalChange(
+                    uptimeMillis = coalescedEvent.uptimeMillis,
+                    position = position,
+                    scaleFactor = 1f,
+                    panOffset = Offset.Zero,
+                    originalEventPosition = position,
+                )
+            )
+        }
+    }
+    return changes
+}
 
 private fun PointerEvent.toScenePointerEvent(
     containerOffset: Offset,
@@ -462,13 +523,9 @@ private fun PointerEvent.toScenePointerEvent(
 ): ComposeScenePointer {
     val event = this
     val type = event.getPointerEventType()
-    val position = Offset(
-        x = (clientXOf(event).toFloat() - containerOffset.x) * density.density,
-        y = (clientYOf(event).toFloat() - containerOffset.y) * density.density
-    )
     return ComposeScenePointer(
         id = PointerId(event.pointerId.toLong()),
-        position = position,
+        position = event.toSceneOffset(containerOffset, density),
         pressed = type == PointerEventType.Press || type == PointerEventType.Move,
         type = pointerType,
         pressure = event.pressure
