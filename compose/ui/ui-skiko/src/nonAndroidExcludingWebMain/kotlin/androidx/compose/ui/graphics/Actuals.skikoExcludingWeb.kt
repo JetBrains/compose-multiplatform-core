@@ -33,7 +33,7 @@ import org.jetbrains.skia.impl.use
 */
 internal actual fun Image.toBitmap(): Bitmap {
     val bitmap = Bitmap()
-    bitmap.allocPixels(ImageInfo.makeN32(width, height, ColorAlphaType.PREMUL))
+    bitmap.allocPixels(ImageInfo.makeN32(width, height, ColorAlphaType.PREMUL, colorSpace))
     SkCanvas(bitmap).use {
         it.drawImage(this, 0f, 0f)
     }
