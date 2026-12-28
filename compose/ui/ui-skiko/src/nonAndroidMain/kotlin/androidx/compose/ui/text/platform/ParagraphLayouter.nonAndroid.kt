@@ -280,6 +280,7 @@ internal class ParagraphLayouter(
         } else {
             paragraph = builder.build()
             paragraph.layout(width)
+            this.width = width
             paragraphCache = paragraph
             unresolvedCodepoints = paragraph.unresolvedCodepoints
             needsForegroundUpdate = false
@@ -299,7 +300,7 @@ private fun TextDecoration?.sameValueAs(other: TextDecoration?) =
     (this ?: TextDecoration.None) == (other ?: TextDecoration.None)
 
 private fun Float.sameSizeAs(other: Float) =
-    abs(this - other) < 0.00001f
+    this == other || abs(this - other) < 0.00001f
 
 // NaN is used as "unspecified" in several places, for example in TextStyle constructor.
 private fun Float.sameAlphaAs(other: Float) =
