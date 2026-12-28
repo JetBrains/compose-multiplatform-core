@@ -44,10 +44,10 @@ internal class DisplayLinkFrameRate(
     private val isFrameRateVoteSet: Boolean get() = !frameRateVote.isNaN()
 
     fun voteFrameRate(frameRate: Float, frameRateCategory: Float) {
-        val frameRateCategoryValue = when (frameRateCategory) {
-            FrameRateCategory.Default.value -> CMPFrameRateRangeDefault.preferred
-            FrameRateCategory.Normal.value -> 60f
-            FrameRateCategory.High.value -> maximumFramesPerSecond.toFloat()
+        val frameRateCategoryValue = when {
+            frameRateCategory.isNaN() -> CMPFrameRateRangeDefault.preferred
+            frameRateCategory == FrameRateCategory.Normal.value -> 60f
+            frameRateCategory == FrameRateCategory.High.value -> maximumFramesPerSecond.toFloat()
             else -> Float.NaN
         }
 
