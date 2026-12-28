@@ -28,9 +28,12 @@ import androidx.compose.ui.events.keyEvent
 import androidx.compose.ui.events.setFirstRange
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.asInputEventExt
+import androidx.compose.ui.platform.withTimeStamp
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import kotlin.math.absoluteValue
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.browser.window
 
@@ -117,6 +120,51 @@ internal interface RegularInputTestSpec : TextFieldTestSpec {
             "stepX",
             "Backspace should delete last symbol typed"
         )
+    }
+
+    @Test
+    fun timestampTypedTextPrecedesZeroTimeEnter() = runApplicationTest {
+        val field = createApplicationWithHolder("Hello")
+        sendToHtmlInput(
+            beforeInputWithTargetRange("insertText", "!", 5, 5).withTimeStamp(1200.4),
+            keyEvent("Enter", code = "Enter", keyCode = 13).withTimeStamp(0.0),
+        )
+        field.awaitAndAssertTextEquals("Hello!\n")
+        assertEquals(TextRange(7), field.selection)
+    }
+
+    @Test
+    fun timestampArrowLeftBeforeTargetedEdit() = runApplicationTest {
+        val field = createApplicationWithHolder("AB")
+        sendToHtmlInput(
+            keyEvent("ArrowLeft", code = "ArrowLeft", keyCode = 37).withTimeStamp(0.0),
+            beforeInputWithTargetRange("insertText", "x", 1, 1).withTimeStamp(1000.2),
+        )
+        field.awaitAndAssertTextEquals("AxB")
+        assertEquals(TextRange(2), field.selection)
+    }
+
+    @Test
+    fun timestampKeyUpDoesNotMoveArrowLeftAfterTargetedEdit() = runApplicationTest {
+        val field = createApplicationWithHolder("AB")
+        sendToHtmlInput(
+            keyEvent("Shift", code = "ShiftLeft", keyCode = 16, type = "keyup").withTimeStamp(1000.8),
+            keyEvent("ArrowLeft", code = "ArrowLeft", keyCode = 37).withTimeStamp(0.0),
+            beforeInputWithTargetRange("insertText", "x", 1, 1).withTimeStamp(1000.2),
+        )
+        field.awaitAndAssertTextEquals("AxB")
+        assertEquals(TextRange(2), field.selection)
+    }
+
+    @Test
+    fun timestampSecondTargetRangeDependsOnFirstInsertion() = runApplicationTest {
+        val field = createApplicationWithHolder("AB", TextRange(1))
+        sendToHtmlInput(
+            beforeInputWithTargetRange("insertText", "x", 1, 1).withTimeStamp(1000.8),
+            beforeInputWithTargetRange("insertText", "y", 2, 2).withTimeStamp(1000.2),
+        )
+        field.awaitAndAssertTextEquals("AxyB")
+        assertEquals(TextRange(3), field.selection)
     }
 
     @Test

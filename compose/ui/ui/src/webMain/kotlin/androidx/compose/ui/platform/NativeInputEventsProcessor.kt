@@ -26,8 +26,8 @@ import androidx.compose.ui.text.input.SetSelectionCommand
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.util.fastAny
 import androidx.compose.ui.util.fastForEach
+import kotlin.js.ExperimentalWasmJsInterop
 import kotlin.js.toDouble
-import kotlin.js.toInt
 import org.w3c.dom.events.CompositionEvent
 import org.w3c.dom.events.InputEvent
 import org.w3c.dom.events.KeyboardEvent
@@ -74,7 +74,7 @@ internal abstract class NativeInputEventsProcessor(
     fun runCheckpoint(currentTextFieldValue: TextFieldValue) {
         isCheckpointScheduled = false
 
-        collectedEvents.sortBy { it.timeStamp.toInt() }
+        sortCollectedEvents()
 
         val isInIMEComposition = collectedEvents.fastAny {
                 it.type == "compositionend"
@@ -103,7 +103,7 @@ internal abstract class NativeInputEventsProcessor(
                     // which was historically introduced exactly to resolve issues in Safari -
                     // but isFromLastComposition is needed so that we won't type a number digit if it was pressed during composition mode
                     // this is something that is not supposed to happen on mobile devices
-                    val shouldBeProcessed = timestamp == 0.0 || !isFromLastComposition
+                    val shouldBeProcessed = !timestamp.isPositiveFinite() || !isFromLastComposition
 
                     if (shouldBeProcessed) {
                         composeSender.sendKeyboardEvent(evt.toComposeEvent())
@@ -111,7 +111,9 @@ internal abstract class NativeInputEventsProcessor(
                 }
 
                 "compositionend" -> {
-                    lastCompositionEndTimestamp = timestamp
+                    if (timestamp.isPositiveFinite()) {
+                        lastCompositionEndTimestamp = timestamp
+                    }
                     composeSender.sendEditCommand(CommitTextCommand((evt as CompositionEvent).data, 1))
                 }
 
@@ -122,6 +124,58 @@ internal abstract class NativeInputEventsProcessor(
         }
 
         collectedEvents.clear()
+    }
+
+    private fun sortCollectedEvents() {
+        val size = collectedEvents.size
+        if (size <= 1) return
+
+        // Events without a positive finite timestamp (e.g. mobile iOS WebKit keydown with 0.0,
+        // see CMP-8745) and beforeinput events carrying live DOM targetRanges act as barriers
+        // so reordering never crosses an unknown timestamp or invalidates sequential DOM offsets.
+        var segmentStart = 0
+        while (segmentStart < size) {
+            var prevTimestamp = collectedEvents[segmentStart].sortableTimestampOrNaN()
+            if (prevTimestamp.isNaN()) {
+                segmentStart++
+                continue
+            }
+
+            var segmentEnd = segmentStart + 1
+            var isSegmentSorted = true
+            while (segmentEnd < size) {
+                val timestamp = collectedEvents[segmentEnd].sortableTimestampOrNaN()
+                if (timestamp.isNaN()) break
+                if (timestamp < prevTimestamp) {
+                    isSegmentSorted = false
+                }
+                prevTimestamp = timestamp
+                segmentEnd++
+            }
+
+            if (!isSegmentSorted) {
+                sortEventSegment(segmentStart, segmentEnd)
+            }
+            segmentStart = segmentEnd + 1
+        }
+    }
+
+    @OptIn(ExperimentalWasmJsInterop::class)
+    private fun sortEventSegment(start: Int, end: Int) {
+        if (end - start <= 32) {
+            for (i in (start + 1) until end) {
+                val event = collectedEvents[i]
+                val timestamp = event.timeStamp.toDouble()
+                var j = i - 1
+                while (j >= start && collectedEvents[j].timeStamp.toDouble() > timestamp) {
+                    collectedEvents[j + 1] = collectedEvents[j]
+                    j--
+                }
+                collectedEvents[j + 1] = event
+            }
+        } else {
+            collectedEvents.subList(start, end).sortBy { it.timeStamp.toDouble() }
+        }
     }
 
     private fun InputEventExt.process() {
@@ -189,3 +243,12 @@ internal abstract class NativeInputEventsProcessor(
  */
 private fun InputEventExt.resolveSelection(): SetSelectionCommand? =
     firstRange?.let { SetSelectionCommand(it.startOffset, it.endOffset) }
+
+@OptIn(ExperimentalWasmJsInterop::class)
+private fun UIEvent.sortableTimestampOrNaN(): Double {
+    if (type == "beforeinput" && asInputEventExt().firstRange != null) return Double.NaN
+    val timestamp = timeStamp.toDouble()
+    return if (timestamp.isPositiveFinite()) timestamp else Double.NaN
+}
+
+private fun Double.isPositiveFinite(): Boolean = this > 0.0 && isFinite()

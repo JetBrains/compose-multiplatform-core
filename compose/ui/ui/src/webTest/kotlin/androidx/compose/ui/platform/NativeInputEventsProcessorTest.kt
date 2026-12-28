@@ -16,6 +16,7 @@
 
 package androidx.compose.ui.platform
 
+import androidx.compose.ui.SkikoComposeTestBase
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.text.input.BackspaceCommand
@@ -33,12 +34,15 @@ import androidx.compose.ui.events.compositionEnd
 import androidx.compose.ui.events.compositionStart
 import androidx.compose.ui.events.keyEvent
 import androidx.compose.ui.events.setFirstRange
+import kotlin.js.ExperimentalWasmJsInterop
+import kotlin.js.js
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import org.w3c.dom.events.InputEvent
 import org.w3c.dom.events.KeyboardEvent
+import org.w3c.dom.events.UIEvent
 
 // There is a helper for testing:
 // - Run the mpp demo in a browser
@@ -46,7 +50,7 @@ import org.w3c.dom.events.KeyboardEvent
 // The events logs can be helpful when writing the tests.
 // Note: the order of events is different in different browsers (at least for Composite input).
 // So try in all of them, and also in mobile browsers :D
-class NativeInputEventsProcessorTest {
+class NativeInputEventsProcessorTest : SkikoComposeTestBase() {
 
     /**
      * A mock implementation of ComposeCommandCommunicator for testing
@@ -748,4 +752,145 @@ class NativeInputEventsProcessorTest {
         assertEquals(2, communicator.editCommands.size)
     }
 
+    @Test
+    fun testRunCheckpoint_preservesOrderWhenIosKeydownHasZeroTimestamp() {
+        assertEquals(
+            listOf("commit:a", "keydown:Enter"),
+            runCheckpointOrder(
+                beforeInput("insertText", "a").withTimeStamp(1000.0),
+                keyEvent(key = "Enter", code = "Enter").withTimeStamp(0.0),
+            )
+        )
+    }
+
+    @Test
+    fun testRunCheckpoint_preservesArrivalOrderForMultipleZeroTimestampEvents() {
+        assertEquals(
+            listOf("keydown:ArrowLeft", "commit:a", "keydown:Enter"),
+            runCheckpointOrder(
+                keyEvent(key = "ArrowLeft", code = "ArrowLeft").withTimeStamp(0.0),
+                beforeInput("insertText", "a").withTimeStamp(1000.0),
+                keyEvent(key = "Enter", code = "Enter").withTimeStamp(0.0),
+            )
+        )
+    }
+
+    @Test
+    fun testRunCheckpoint_treatsZeroAndNonFiniteTimestampsAsSortingBarriers() {
+        assertEquals(
+            listOf(
+                "commit:a",
+                "commit:b",
+                "keydown:Enter",
+                "commit:c",
+                "commit:d",
+                "keydown:ArrowLeft",
+                "keydown:Tab",
+                "keydown:Escape",
+                "commit:e",
+                "commit:f",
+            ),
+            runCheckpointOrder(
+                beforeInput("insertText", "b").withTimeStamp(1000.8),
+                beforeInput("insertText", "a").withTimeStamp(1000.2),
+                keyEvent(key = "Enter", code = "Enter").withTimeStamp(0.0),
+                beforeInput("insertText", "d").withTimeStamp(900.8),
+                beforeInput("insertText", "c").withTimeStamp(900.2),
+                keyEvent(key = "ArrowLeft", code = "ArrowLeft").withTimeStamp(Double.NaN),
+                keyEvent(key = "Tab", code = "Tab").withTimeStamp(-5.0),
+                keyEvent(key = "Escape", code = "Escape").withTimeStamp(Double.POSITIVE_INFINITY),
+                beforeInput("insertText", "f").withTimeStamp(800.8),
+                beforeInput("insertText", "e").withTimeStamp(800.2),
+            )
+        )
+    }
+
+    @Test
+    fun testRunCheckpoint_preservesTargetedBeforeInputRelativeOrder() {
+        val communicator = MockComposeCommandCommunicator(
+            TextFieldValue("AB", selection = TextRange(1))
+        )
+        val processor = TestNativeInputEventsProcessor(communicator)
+        processor.registerEvent(
+            beforeInput("insertText", "x").asInputEventExt().apply {
+                setFirstRange(1, 1)
+            }.withTimeStamp(1000.8)
+        )
+        processor.registerEvent(
+            beforeInput("insertText", "y").asInputEventExt().apply {
+                setFirstRange(2, 2)
+            }.withTimeStamp(1000.2)
+        )
+        processor.manuallyRunCheckpoint(communicator.currentTextFieldValue())
+
+        assertEquals("AxyB", communicator.currentTextFieldValue().text)
+        assertEquals(TextRange(3), communicator.currentTextFieldValue().selection)
+
+        assertEquals(
+            listOf("commit:a", "keydown:Enter"),
+            runCheckpointOrder(
+                keyEvent(key = "Enter", code = "Enter").withTimeStamp(1000.8),
+                beforeInput("insertText", "a").withTimeStamp(1000.2),
+            )
+        )
+    }
+
+    @Test
+    fun testRunCheckpoint_ordersSubMillisecondAndAboveIntMaxTimestamps() {
+        assertEquals(
+            listOf("commit:a", "commit:b1", "commit:b2", "commit:c", "commit:d", "commit:e"),
+            runCheckpointOrder(
+                beforeInput("insertText", "b1").withTimeStamp(1000.8),
+                beforeInput("insertText", "a").withTimeStamp(1000.2),
+                beforeInput("insertText", "b2").withTimeStamp(1000.8),
+                beforeInput("insertText", "c").withTimeStamp(2_147_483_647.0),
+                beforeInput("insertText", "e").withTimeStamp(3_000_000_001.0),
+                beforeInput("insertText", "d").withTimeStamp(3_000_000_000.0),
+            )
+        )
+    }
+
+    @Test
+    fun invalidCompositionEndDoesNotResetTheLastValidTimestamp() {
+        val communicator = MockComposeCommandCommunicator()
+        val processor = TestNativeInputEventsProcessor(communicator)
+        fun checkpoint(vararg events: UIEvent) {
+            events.forEach(processor::registerEvent)
+            processor.manuallyRunCheckpoint(communicator.currentTextFieldValue())
+        }
+        checkpoint(compositionEnd("甲").withTimeStamp(1000.7))
+        checkpoint(compositionEnd("乙").withTimeStamp(0.0))
+        checkpoint(keyEvent("ArrowLeft", code = "ArrowLeft").withTimeStamp(1000.6))
+        assertTrue(communicator.keyboardEvents.isEmpty())
+        checkpoint(keyEvent("ArrowRight", code = "ArrowRight").withTimeStamp(1000.8))
+        checkpoint(keyEvent("Enter", code = "Enter").withTimeStamp(0.0))
+        assertEquals(2, communicator.keyboardEvents.size)
+    }
+
+    private fun runCheckpointOrder(vararg events: UIEvent): List<String> {
+        val dispatchOrder = mutableListOf<String>()
+        val processor = TestNativeInputEventsProcessor(object : ComposeCommandCommunicator {
+            override fun sendEditCommand(commands: List<EditCommand>) {
+                commands.forEach { if (it is CommitTextCommand) dispatchOrder.add("commit:${it.text}") }
+            }
+
+            override fun sendKeyboardEvent(keyboardEvent: KeyEvent): Boolean {
+                val nativeEvent = (keyboardEvent.nativeKeyEvent as InternalKeyEvent).nativeEvent as KeyboardEvent
+                dispatchOrder.add("keydown:${nativeEvent.key}")
+                return true
+            }
+        })
+        events.forEach(processor::registerEvent)
+        processor.manuallyRunCheckpoint(TextFieldValue(""))
+        return dispatchOrder
+    }
+
+}
+
+internal fun UIEvent.withTimeStamp(timeStamp: Double): UIEvent = apply { setTimeStamp(this, timeStamp) }
+
+@OptIn(ExperimentalWasmJsInterop::class)
+// language=js
+private fun setTimeStamp(event: UIEvent, timeStamp: Double) {
+    js("Object.defineProperty(event, 'timeStamp', { value: timeStamp, configurable: true })")
 }
