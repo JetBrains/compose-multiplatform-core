@@ -21,6 +21,7 @@ import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.MutableContentTransform
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -39,11 +40,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -53,10 +57,12 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.kruth.assertThat
 import androidx.navigation3.first
 import androidx.navigation3.runtime.NavEntry
+import androidx.navigation3.runtime.metadata
 import androidx.navigation3.scene.Scene
 import androidx.navigation3.scene.SceneStrategy
 import androidx.navigation3.scene.SceneStrategyScope
@@ -458,6 +464,7 @@ class NavDisplayPredictiveBackTest {
             backStack = remember { mutableStateListOf(first) }
             NavDisplay(
                 backStack = backStack,
+                transitionSpec = defaultTransitionSpec(),
                 predictivePopTransitionSpec = {
                     slideInHorizontally(
                         animationSpec = tween(100, easing = LinearEasing),
@@ -764,5 +771,407 @@ class NavDisplayPredictiveBackTest {
         composeTestRule.waitForIdle()
         assertThat(composeTestRule.onNodeWithText(second).isDisplayed()).isTrue()
         composeTestRule.onNodeWithText(first).assertDoesNotExist()
+    }
+
+    // Regression tests for b/553963040: a predictive back gesture started during an ongoing forward
+    // transition must use predictivePopTransitionSpec instead of the stale forward transitionSpec,
+    // both while the gesture is in progress and after it is cancelled or completed.
+    @Test
+    fun testPredictiveBackDuringForwardAnimationUsesPredictivePopTransitionSpec() {
+        val input = startPredictiveBackDuringForwardAnimation().input
+
+        // Cancel the gesture and verify it settles back on second.
+        composeTestRule.runOnIdle { input.backCancelled() }
+        composeTestRule.mainClock.autoAdvance = true
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText(second).assertExists()
+        composeTestRule.onNodeWithText(first).assertDoesNotExist()
+    }
+
+    @Test
+    fun testPredictiveBackDuringForwardAnimationCompletedUsesPopTransitionSpec() {
+        val (input, secondDuringGesture) = startPredictiveBackDuringForwardAnimation()
+
+        // Complete the gesture. second should keep exiting along the pop transition (slide down),
+        // rather than snapping back or sliding out toward Start via the stale forward
+        // transitionSpec.
+        composeTestRule.runOnIdle { input.backCompleted() }
+        composeTestRule.mainClock.advanceTimeByFrame()
+        composeTestRule.mainClock.advanceTimeByFrame()
+        composeTestRule.mainClock.advanceTimeBy(100)
+        composeTestRule.waitForIdle()
+        val secondAfterCommit =
+            composeTestRule.onNodeWithText(second).fetchSemanticsNode().positionInRoot
+        assertWithMessage(
+                "second should not slide out toward Start via the stale forward transitionSpec " +
+                    "after the gesture completes (duringGesture=$secondDuringGesture, " +
+                    "afterCommit=$secondAfterCommit)"
+            )
+            .that(secondAfterCommit.x)
+            .isAtLeast(0f)
+        assertWithMessage(
+                "second should keep sliding down per the pop transition after the gesture " +
+                    "completes (duringGesture=$secondDuringGesture, afterCommit=$secondAfterCommit)"
+            )
+            .that(secondAfterCommit.y)
+            .isAtLeast(secondDuringGesture.y)
+
+        // first should settle back into place and second should be removed.
+        composeTestRule.mainClock.autoAdvance = true
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText(second).assertDoesNotExist()
+        val firstSettled = composeTestRule.onNodeWithText(first).fetchSemanticsNode().positionInRoot
+        assertThat(firstSettled.x).isEqualTo(0f)
+        assertThat(firstSettled.y).isEqualTo(0f)
+    }
+
+    private data class PredictiveBackDuringForwardAnimation(
+        val input: DirectNavigationEventInput,
+        val secondDuringGesture: Offset,
+    )
+
+    /**
+     * Starts a forward navigation from first to second that slides horizontally, then starts a
+     * predictive back gesture (progress 0.9) halfway through it. The pop and predictive pop
+     * transitions slide vertically, so they're distinguishable from a stale forward
+     * slideOutOfContainer(Start), which would move content to negative x.
+     */
+    private fun startPredictiveBackDuringForwardAnimation(): PredictiveBackDuringForwardAnimation {
+        lateinit var navEventDispatcher: NavigationEventDispatcher
+        lateinit var input: DirectNavigationEventInput
+        lateinit var backStack: MutableList<Any>
+
+        composeTestRule.setContent {
+            navEventDispatcher =
+                LocalNavigationEventDispatcherOwner.current!!.navigationEventDispatcher
+            input = DirectNavigationEventInput()
+            navEventDispatcher.addInput(input)
+            backStack = remember { mutableStateListOf(first) }
+            NavDisplay(
+                backStack = backStack,
+                onBack = { backStack.removeAt(backStack.lastIndex) },
+                // Forward navigation slides horizontally.
+                transitionSpec = {
+                    slideIntoContainer(
+                        AnimatedContentTransitionScope.SlideDirection.Start,
+                        animationSpec = tween(1000, easing = LinearEasing),
+                    ) togetherWith
+                        slideOutOfContainer(
+                            AnimatedContentTransitionScope.SlideDirection.Start,
+                            animationSpec = tween(1000, easing = LinearEasing),
+                        )
+                },
+                popTransitionSpec = {
+                    slideIntoContainer(
+                        AnimatedContentTransitionScope.SlideDirection.Down,
+                        animationSpec = tween(1000, easing = LinearEasing),
+                    ) togetherWith
+                        slideOutOfContainer(
+                            AnimatedContentTransitionScope.SlideDirection.Down,
+                            animationSpec = tween(1000, easing = LinearEasing),
+                        )
+                },
+                // Predictive back slides vertically, so it's distinguishable from a stale forward
+                // slideOutOfContainer(Start), which would move content to negative x.
+                predictivePopTransitionSpec = {
+                    slideIntoContainer(
+                        AnimatedContentTransitionScope.SlideDirection.Down,
+                        animationSpec = tween(1000, easing = LinearEasing),
+                    ) togetherWith
+                        slideOutOfContainer(
+                            AnimatedContentTransitionScope.SlideDirection.Down,
+                            animationSpec = tween(1000, easing = LinearEasing),
+                        )
+                },
+            ) { key ->
+                NavEntry(key) { Box(modifier = Modifier.fillMaxSize()) { Text(key.toString()) } }
+            }
+        }
+
+        composeTestRule.onNodeWithText(first).assertExists()
+
+        // 1. Start forward navigation and advance halfway (500ms / 1000ms).
+        composeTestRule.mainClock.autoAdvance = false
+        composeTestRule.runOnIdle { backStack.add(second) }
+        composeTestRule.mainClock.advanceTimeByFrame()
+        composeTestRule.mainClock.advanceTimeByFrame()
+        composeTestRule.mainClock.advanceTimeBy(500)
+        composeTestRule.waitForIdle()
+
+        val secondMidForward =
+            composeTestRule.onNodeWithText(second).fetchSemanticsNode().positionInRoot
+        assertWithMessage("second should be sliding in from the end during forward navigation")
+            .that(secondMidForward.x)
+            .isGreaterThan(0f)
+
+        // 2. Start a predictive back gesture during the ongoing forward transition.
+        composeTestRule.runOnIdle {
+            input.backStarted(
+                NavigationEvent(
+                    swipeEdge = NavigationEvent.EDGE_LEFT,
+                    progress = 0.1f,
+                    touchX = 0.1f,
+                    touchY = 0.1f,
+                )
+            )
+            input.backProgressed(
+                NavigationEvent(
+                    swipeEdge = NavigationEvent.EDGE_LEFT,
+                    progress = 0.9f,
+                    touchX = 0.1f,
+                    touchY = 0.1f,
+                )
+            )
+        }
+        composeTestRule.mainClock.advanceTimeByFrame()
+        composeTestRule.mainClock.advanceTimeByFrame()
+        // Allow the interrupted forward animation to settle.
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.waitForIdle()
+
+        val secondDuringGesture =
+            composeTestRule.onNodeWithText(second).fetchSemanticsNode().positionInRoot
+
+        // The exiting scene should follow predictivePopTransitionSpec (slide down), not the stale
+        // forward transitionSpec (slideOutOfContainer(Start), i.e. negative x).
+        assertWithMessage(
+                "second should not slide out toward Start via the stale forward transitionSpec " +
+                    "(midForward=$secondMidForward, duringGesture=$secondDuringGesture)"
+            )
+            .that(secondDuringGesture.x)
+            .isAtLeast(0f)
+        assertWithMessage(
+                "second should slide down per predictivePopTransitionSpec " +
+                    "(midForward=$secondMidForward, duringGesture=$secondDuringGesture)"
+            )
+            .that(secondDuringGesture.y)
+            .isGreaterThan(0f)
+
+        return PredictiveBackDuringForwardAnimation(input, secondDuringGesture)
+    }
+
+    @Test
+    fun testPredictivePopTransformSpec() {
+        val input = DirectNavigationEventInput()
+        lateinit var backStack: MutableList<Any>
+        var lastObservedSwipeEdge = NavigationEvent.EDGE_NONE
+
+        composeTestRule.setContent {
+            val navEventDispatcher =
+                LocalNavigationEventDispatcherOwner.current!!.navigationEventDispatcher
+            DisposableEffect(navEventDispatcher) {
+                navEventDispatcher.addInput(input)
+                onDispose { navEventDispatcher.removeInput(input) }
+            }
+            backStack = remember { mutableStateListOf(first, second) }
+            NavDisplay(
+                backStack = backStack,
+                popTransitionSpec = {
+                    slideInHorizontally(
+                        animationSpec = tween(500, easing = LinearEasing),
+                        initialOffsetX = { -it / 2 },
+                    ) togetherWith
+                        slideOutHorizontally(
+                            animationSpec = tween(500, easing = LinearEasing),
+                            targetOffsetX = { it },
+                        )
+                },
+                predictivePopTransformSpec = { backEvent ->
+                    val initialTouchY = backEvent().touchY
+                    MutableContentTransform {
+                        initialContentTransform {
+                            val event = backEvent()
+                            lastObservedSwipeEdge = event.swipeEdge
+                            offset =
+                                IntOffset(
+                                    x = (event.progress * 200f).toInt(),
+                                    y = ((event.touchY - initialTouchY) * 100f).toInt(),
+                                )
+                        }
+                        targetContentTransform {
+                            val event = backEvent()
+                            offset = IntOffset(x = ((-1f + event.progress) * 100f).toInt(), y = 0)
+                        }
+                    }
+                },
+            ) { key ->
+                NavEntry(key) { Box(Modifier.fillMaxSize()) { Text(key.toString()) } }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+
+        // Start predictive back gesture so initialTouchY (10f) is captured on gesture start,
+        // then progress to 0.5f with vertical touch delta (touchY = 11f)
+        composeTestRule.runOnIdle {
+            input.backStarted(
+                NavigationEvent(
+                    swipeEdge = NavigationEvent.EDGE_RIGHT,
+                    progress = 0.1f,
+                    touchX = 10f,
+                    touchY = 10f,
+                )
+            )
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.runOnIdle {
+            input.backProgressed(
+                NavigationEvent(
+                    swipeEdge = NavigationEvent.EDGE_RIGHT,
+                    progress = 0.5f,
+                    touchX = 50f,
+                    touchY = 11f,
+                )
+            )
+        }
+        composeTestRule.waitForIdle()
+
+        assertThat(lastObservedSwipeEdge).isEqualTo(NavigationEvent.EDGE_RIGHT)
+        val secondPos = composeTestRule.onNodeWithText(second).fetchSemanticsNode().positionInRoot
+        val firstPos = composeTestRule.onNodeWithText(first).fetchSemanticsNode().positionInRoot
+        assertThat(secondPos.x).isEqualTo(100f)
+        assertThat(secondPos.y).isEqualTo(100f)
+        assertThat(firstPos.x).isEqualTo(-50f)
+
+        // Cancel first and verify second restores to resting position
+        composeTestRule.runOnIdle { input.backCancelled() }
+        composeTestRule.waitForIdle()
+        assertThat(composeTestRule.onNodeWithText(second).fetchSemanticsNode().positionInRoot.x)
+            .isEqualTo(0f)
+        composeTestRule.onNodeWithText(first).assertDoesNotExist()
+
+        // Start again and commit gesture to verify handoff to popTransitionSpec
+        composeTestRule.runOnIdle {
+            input.backStarted(
+                NavigationEvent(
+                    swipeEdge = NavigationEvent.EDGE_LEFT,
+                    progress = 0.4f,
+                    touchX = 10f,
+                    touchY = 20f,
+                )
+            )
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.runOnIdle { input.backCompleted() }
+        composeTestRule.waitForIdle()
+        assertThat(composeTestRule.onNodeWithText(first).isDisplayed()).isTrue()
+        composeTestRule.onNodeWithText(second).assertDoesNotExist()
+    }
+
+    @Test
+    fun testPredictivePopTransformMetadataPrecedence() {
+        val input = DirectNavigationEventInput()
+        lateinit var backStack: MutableList<String>
+        var transformKeyEnabled by mutableStateOf(true)
+        var transitionKeyEnabled by mutableStateOf(true)
+
+        composeTestRule.setContent {
+            val navEventDispatcher =
+                LocalNavigationEventDispatcherOwner.current!!.navigationEventDispatcher
+            DisposableEffect(navEventDispatcher) {
+                navEventDispatcher.addInput(input)
+                onDispose { navEventDispatcher.removeInput(input) }
+            }
+            backStack = remember { mutableStateListOf(first, second) }
+            NavDisplay(
+                backStack = backStack,
+                predictivePopTransformSpec = { backEvent ->
+                    MutableContentTransform {
+                        initialContentTransform {
+                            offset = IntOffset(x = (backEvent().progress * 100f).toInt(), y = 0)
+                        }
+                    }
+                },
+                onBack = { backStack.removeAt(backStack.lastIndex) },
+            ) { key ->
+                when (key) {
+                    first -> NavEntry(first) { Box(Modifier.fillMaxSize()) { Text(first) } }
+                    second ->
+                        NavEntry(
+                            second,
+                            metadata =
+                                metadata {
+                                    put(NavDisplay.PredictivePopTransitionKey) {
+                                        if (transitionKeyEnabled) {
+                                            slideInHorizontally { 0 } togetherWith
+                                                slideOutHorizontally(
+                                                    animationSpec =
+                                                        tween(100, easing = LinearEasing)
+                                                ) {
+                                                    200
+                                                }
+                                        } else {
+                                            null
+                                        }
+                                    }
+                                } +
+                                    NavDisplay.predictivePopTransformSpec { backEvent ->
+                                        if (transformKeyEnabled) {
+                                            MutableContentTransform {
+                                                initialContentTransform {
+                                                    offset =
+                                                        IntOffset(
+                                                            x =
+                                                                (backEvent().progress * 300f)
+                                                                    .toInt(),
+                                                            y = 0,
+                                                        )
+                                                }
+                                            }
+                                        } else {
+                                            null
+                                        }
+                                    },
+                        ) {
+                            Box(Modifier.fillMaxSize()) { Text(second) }
+                        }
+                    else -> error("Invalid key passed")
+                }
+            }
+        }
+
+        // Case 1: Both Scene.metadata[PredictivePopTransformKey] and
+        // Scene.metadata[PredictivePopTransitionKey] are active ->
+        // uses transform from Scene.metadata[PredictivePopTransformKey] (0.5 * 300 = 150)
+        composeTestRule.runOnIdle {
+            input.backStarted(NavigationEvent(progress = 0.5f))
+            input.backProgressed(NavigationEvent(progress = 0.5f))
+        }
+        composeTestRule.waitForIdle()
+        assertThat(composeTestRule.onNodeWithText(second).fetchSemanticsNode().positionInRoot.x)
+            .isEqualTo(150f)
+        composeTestRule.runOnIdle { input.backCancelled() }
+        composeTestRule.waitForIdle()
+
+        // Case 2: Scene.metadata[PredictivePopTransformKey] returns null while
+        // Scene.metadata[PredictivePopTransitionKey] is active ->
+        // falls back to Scene.metadata[PredictivePopTransitionKey] converted via
+        // toMutableTransform (0.5 * 200 = 100)
+        composeTestRule.runOnIdle { transformKeyEnabled = false }
+        composeTestRule.waitForIdle()
+        composeTestRule.runOnIdle {
+            input.backStarted(NavigationEvent(progress = 0.5f))
+            input.backProgressed(NavigationEvent(progress = 0.5f))
+        }
+        composeTestRule.waitForIdle()
+        assertThat(composeTestRule.onNodeWithText(second).fetchSemanticsNode().positionInRoot.x)
+            .isEqualTo(100f)
+        composeTestRule.runOnIdle { input.backCancelled() }
+        composeTestRule.waitForIdle()
+
+        // Case 3: Both Scene.metadata keys return null ->
+        // falls back to NavDisplay default predictivePopTransformSpec (0.5 * 100 = 50)
+        composeTestRule.runOnIdle { transitionKeyEnabled = false }
+        composeTestRule.waitForIdle()
+        composeTestRule.runOnIdle {
+            input.backStarted(NavigationEvent(progress = 0.5f))
+            input.backProgressed(NavigationEvent(progress = 0.5f))
+        }
+        composeTestRule.waitForIdle()
+        assertThat(composeTestRule.onNodeWithText(second).fetchSemanticsNode().positionInRoot.x)
+            .isEqualTo(50f)
+        composeTestRule.runOnIdle { input.backCancelled() }
+        composeTestRule.waitForIdle()
     }
 }
