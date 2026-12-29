@@ -17,11 +17,17 @@
 package androidx.compose.foundation.cupertino
 
 import androidx.compose.animation.core.FloatDecayAnimationSpec
+import androidx.compose.foundation.gestures.UnityDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.ln
+import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.roundToLong
 import platform.UIKit.UIScrollViewDecelerationRateNormal
+
+private val CupertinoStopVelocityThreshold = 10.dp
 
 /**
  * A class that represents the animation specification for a scroll decay animation
@@ -31,15 +37,25 @@ import platform.UIKit.UIScrollViewDecelerationRateNormal
  * Default value is equal to one used by default UIScrollView behavior.
  */
 internal class CupertinoScrollDecayAnimationSpec(
-    private val decelerationRate: Float = UIScrollViewDecelerationRateNormal.toFloat()
+    density: Density = UnityDensity,
+    private val decelerationRate: Float = UIScrollViewDecelerationRateNormal.toFloat(),
 ) : FloatDecayAnimationSpec {
 
     private val coefficient: Float = 1000f * ln(decelerationRate)
 
-    override val absVelocityThreshold: Float = 0.5f // Half pixel
+    override val absVelocityThreshold: Float =
+        max(0.0000001f, with(density) { CupertinoStopVelocityThreshold.toPx() })
 
-    override fun getTargetValue(initialValue: Float, initialVelocity: Float): Float =
-        initialValue - initialVelocity / coefficient
+    override fun getTargetValue(initialValue: Float, initialVelocity: Float): Float {
+        if (abs(initialVelocity) <= absVelocityThreshold) {
+            return initialValue
+        }
+        return getValueFromNanos(
+            playTimeNanos = getDurationNanos(initialValue, initialVelocity),
+            initialValue = initialValue,
+            initialVelocity = initialVelocity,
+        )
+    }
 
     override fun getValueFromNanos(
         playTimeNanos: Long,
@@ -55,13 +71,13 @@ internal class CupertinoScrollDecayAnimationSpec(
     override fun getDurationNanos(initialValue: Float, initialVelocity: Float): Long {
         val absVelocity = abs(initialVelocity)
 
-        if (absVelocity < absVelocityThreshold) {
-            return 0
+        if (absVelocity <= absVelocityThreshold) {
+            return 0L
         }
 
-        val seconds = ln(-coefficient * absVelocityThreshold / absVelocity) / coefficient
+        val seconds = ln(absVelocityThreshold / absVelocity) / coefficient
 
-        return convertSecondsToNanos(seconds)
+        return convertSecondsToNanos(seconds).coerceAtLeast(0L)
     }
 
     override fun getVelocityFromNanos(
