@@ -22,6 +22,8 @@ import androidx.compose.ui.graphics.colorspace.ColorSpace
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import kotlin.jvm.JvmName
 import kotlin.math.abs
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorInfo
@@ -29,18 +31,23 @@ import org.jetbrains.skia.ColorSpace as SkColorSpace
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
+import org.jetbrains.skia.impl.use
 
 /**
  * Create an [ImageBitmap] from the given [Bitmap]. Note this does
  * not create a copy of the original [Bitmap] and changes to it
  * will modify the returned [ImageBitmap]
  */
-fun Bitmap.asComposeImageBitmap(): ImageBitmap = SkiaBackedImageBitmap(this)
+fun Bitmap.asComposeImageBitmap(): ImageBitmap =
+    SkiaBackedImageBitmap(this, hasExternalBitmapRef = true)
+
+internal fun Bitmap.asOwnedComposeImageBitmap(): ImageBitmap =
+    SkiaBackedImageBitmap(this, hasExternalBitmapRef = false)
 
 /**
  * Create an [ImageBitmap] from the given [Image].
  */
-fun Image.toComposeImageBitmap(): ImageBitmap = SkiaBackedImageBitmap(toBitmap())
+fun Image.toComposeImageBitmap(): ImageBitmap = toBitmap().asOwnedComposeImageBitmap()
 
 // Split into expect/actual to use a faster implementation for web
 // See web implementation for details and the reason.
@@ -54,17 +61,131 @@ internal expect fun Image.toBitmap(): Bitmap
  */
 fun ImageBitmap.asSkiaBitmap(): Bitmap =
     when (this) {
-        is SkiaBackedImageBitmap -> bitmap
+        is SkiaBackedImageBitmap -> exposeExternalBitmap()
         else -> throw UnsupportedOperationException("Unable to obtain org.jetbrains.skia.Image")
     }
 
-private class SkiaBackedImageBitmap(val bitmap: Bitmap) : ImageBitmap {
+internal fun ImageBitmap.internalSkiaBitmap(): Bitmap =
+    when (this) {
+        is SkiaBackedImageBitmap -> bitmap
+        else -> asSkiaBitmap()
+    }
+
+internal inline fun <R> ImageBitmap.useSkiaImage(block: (Image) -> R): R =
+    when (this) {
+        is SkiaBackedImageBitmap -> useCachedOrTransientImage(block)
+        else -> Image.makeFromBitmap(asSkiaBitmap()).use(block)
+    }
+
+internal class SkiaBackedImageBitmap(
+    val bitmap: Bitmap,
+    hasExternalBitmapRef: Boolean = true,
+) : ImageBitmap {
+    internal class CachedSkiaImage(
+        val image: Image,
+        val generationId: Int,
+    ) {
+        var refs: Int = 1
+    }
+
+    private val lock = SynchronizedObject()
+    private var cachedImage: CachedSkiaImage? = null
+    private var hasExternalBitmapRef: Boolean = hasExternalBitmapRef
+
     override val colorSpace = bitmap.colorSpace.toComposeColorSpace()
     override val config = bitmap.colorType.toComposeConfig()
     override val hasAlpha = !bitmap.isOpaque
     override val height get() = bitmap.height
     override val width get() = bitmap.width
-    override fun prepareToDraw() = Unit
+
+    internal fun exposeExternalBitmap(): Bitmap {
+        var toClose: Image? = null
+        synchronized(lock) {
+            hasExternalBitmapRef = true
+            toClose = detachCachedImageLocked()
+        }
+        toClose?.closeIfOpen()
+        return bitmap
+    }
+
+    internal inline fun <R> useCachedOrTransientImage(block: (Image) -> R): R {
+        val slot = acquireOwnedImage() ?: return Image.makeFromBitmap(bitmap).use(block)
+        try {
+            return block(slot.image)
+        } finally {
+            releaseOwnedImage(slot)
+        }
+    }
+
+    override fun prepareToDraw() {
+        var toClose: Image? = null
+        try {
+            synchronized(lock) {
+                if (hasExternalBitmapRef || bitmap.isClosed || !bitmap.isReadyToDraw) {
+                    toClose = detachCachedImageLocked()
+                } else {
+                    val generationId = bitmap.generationId
+                    val current = cachedImage
+                    if (current == null || current.image.isClosed || current.generationId != generationId) {
+                        toClose = detachCachedImageLocked()
+                        cachedImage = CachedSkiaImage(Image.makeFromBitmap(bitmap), generationId)
+                    }
+                }
+            }
+        } finally {
+            toClose?.closeIfOpen()
+        }
+    }
+
+    internal fun acquireOwnedImage(): CachedSkiaImage? {
+        var toClose: Image? = null
+        try {
+            return synchronized(lock) {
+                if (hasExternalBitmapRef) {
+                    toClose = detachCachedImageLocked()
+                    null
+                } else {
+                    val generationId = bitmap.generationId
+                    val current = cachedImage
+                    val active = if (
+                        current != null &&
+                        !current.image.isClosed &&
+                        current.generationId == generationId
+                    ) {
+                        current
+                    } else {
+                        toClose = detachCachedImageLocked()
+                        CachedSkiaImage(Image.makeFromBitmap(bitmap), generationId).also {
+                            cachedImage = it
+                        }
+                    }
+                    active.refs++
+                    active
+                }
+            }
+        } finally {
+            toClose?.closeIfOpen()
+        }
+    }
+
+    internal fun releaseOwnedImage(slot: CachedSkiaImage) {
+        val shouldClose = synchronized(lock) {
+            --slot.refs == 0
+        }
+        if (shouldClose) {
+            slot.image.closeIfOpen()
+        }
+    }
+
+    private fun detachCachedImageLocked(): Image? {
+        val current = cachedImage ?: return null
+        cachedImage = null
+        return if (--current.refs == 0) current.image else null
+    }
+
+    private fun Image.closeIfOpen() {
+        if (!isClosed) close()
+    }
 
     override fun readPixels(
         buffer: IntArray,
