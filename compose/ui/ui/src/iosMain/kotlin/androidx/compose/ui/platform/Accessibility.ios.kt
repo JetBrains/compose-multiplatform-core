@@ -1480,11 +1480,13 @@ internal class AccessibilityMediator(
 
     private var disableAccessibilityJob: Job? = null
 
-    private fun scheduleAccessibilityDisablingAndCleanup() {
-        if (disableAccessibilityJob != null ||
-            keyboardFocusedElementKey != null ||
+    private fun hasAccessibilityFocus(): Boolean =
+        keyboardFocusedElementKey != null ||
             focusMode is AccessibilityElementFocusMode.KeepFocus ||
-            hasFocusedElement()) {
+            hasFocusedElement()
+
+    private fun scheduleAccessibilityDisablingAndCleanup() {
+        if (disableAccessibilityJob != null || hasAccessibilityFocus()) {
             return
         }
         disableAccessibilityJob = coroutineScope.launch {
@@ -1493,7 +1495,10 @@ internal class AccessibilityMediator(
             // Accessibility has been disabled and resources can be cleaned up.
             delay(2.seconds)
 
-            cleanUp()
+            disableAccessibilityJob = null
+            if (!hasAccessibilityFocus()) {
+                cleanUp()
+            }
         }
     }
 
@@ -1511,10 +1516,11 @@ internal class AccessibilityMediator(
 
     fun activateAccessibilityIfNeeded() {
         isAccessibilityActive = true
+        cancelAccessibilityDisabling()
         if (root.element == null) {
+            scheduleAccessibilityDisablingAndCleanup()
             sync()
         }
-        cancelAccessibilityDisabling()
     }
 
     var hasPendingInvalidations: Boolean = false
@@ -1564,6 +1570,9 @@ internal class AccessibilityMediator(
     }
 
     private fun invalidateSemanticsTree() {
+        val shouldSync = isEnabled && isAccessibilityActive
+        val shouldClearRoot = !isEnabled && root.element != null
+        if (!shouldSync && !shouldClearRoot) return
         hasPendingInvalidations = true
         invalidationChannel.trySend(Unit)
     }
