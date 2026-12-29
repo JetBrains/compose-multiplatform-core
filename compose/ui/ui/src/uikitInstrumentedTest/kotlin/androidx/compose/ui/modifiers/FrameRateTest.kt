@@ -18,17 +18,22 @@ package androidx.compose.ui.modifiers
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.Button
 import androidx.compose.material.LocalContentColor
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.platform.FrameChoreographer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.test.UIKitInstrumentedTest
@@ -90,6 +95,73 @@ internal class FrameRateTest {
             waitUntil {
                 choreographer.preferredFramesPerSecond == frameRate.toLong()
             }
+        }
+    }
+
+    @Test
+    fun testFrameRateVoteAppliedBeforeNextDisplayLinkTick() = runUIKitInstrumentedTest {
+        var triggerDrawOnly by mutableStateOf(false)
+        var triggerRecomposedDraw by mutableStateOf(false)
+        var didDrawRecomposedFrame = false
+        var ticksDuringDrawOnly = 0
+        var preferredFpsAtNextTickEntry: Long? = null
+
+        setContent {
+            if (triggerRecomposedDraw) {
+                SideEffect {}
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .preferredFrameRate(30f)
+                    .drawWithContent {
+                        drawContent()
+                        if (triggerDrawOnly && triggerRecomposedDraw) {
+                            didDrawRecomposedFrame = true
+                        }
+                    }
+            )
+        }
+
+        val choreographer = assertNotNull(frameChoreographer, "frameChoreographer is null")
+        waitUntil { choreographer.isDisplayLinkPaused }
+
+        fun resetPreferredFpsTo5Hz() {
+            choreographer.voteFrameRate(frameRate = 5f, frameRateCategory = 0f)
+            choreographer.requestFrame()
+            waitUntil {
+                choreographer.isDisplayLinkPaused && choreographer.preferredFramesPerSecond == 5L
+            }
+        }
+
+        resetPreferredFpsTo5Hz()
+
+        var trackingDrawOnly = true
+        val listener = object : FrameChoreographer.Listener {
+            override fun onDisplayLinkTick() {
+                if (trackingDrawOnly) {
+                    ticksDuringDrawOnly++
+                } else if (didDrawRecomposedFrame && preferredFpsAtNextTickEntry == null) {
+                    preferredFpsAtNextTickEntry = choreographer.preferredFramesPerSecond
+                }
+            }
+        }
+
+        choreographer.addListener(listener)
+        try {
+            triggerDrawOnly = true
+            waitUntil { choreographer.preferredFramesPerSecond == 30L }
+            assertEquals(0, ticksDuringDrawOnly)
+
+            trackingDrawOnly = false
+            resetPreferredFpsTo5Hz()
+            triggerRecomposedDraw = true
+            waitUntil { preferredFpsAtNextTickEntry != null }
+
+            assertEquals(30L, preferredFpsAtNextTickEntry)
+            assertEquals(30L, choreographer.preferredFramesPerSecond)
+        } finally {
+            choreographer.removeListener(listener)
         }
     }
 }
