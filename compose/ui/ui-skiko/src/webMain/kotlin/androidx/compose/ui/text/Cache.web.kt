@@ -27,15 +27,25 @@ import kotlin.js.unsafeCast
 // because it uses identity equality for keys, but the usage of WeakKeysCache in SkikoParagraph requires that the
 // keys would have structural equality.
 @OptIn(ExperimentalWasmJsInterop::class)
-internal actual class WeakKeysCache<K : Any, V: Any>  {
+internal actual class WeakKeysCache<K : Any, V: Any> {
 
     private val cache = HashMap<Key<K>, V>()
 
     // When K is finalized, we'll eventually receive a callback.
-    // And we use it to remove the Key(WeakReference<K>) from the HashMap.
+    // And we use it to remove the WeakKey(WeakReference<K>) from the HashMap.
     private val registry = FinalizationRegistry { keyJsReference ->
-        val key: Key<K> = keyJsReference.unsafeCast<JsReference<Key<K>>>().get()
+        val key: WeakKey<K> = keyJsReference.unsafeCast<JsReference<WeakKey<K>>>().get()
         cache.remove(key)
+    }
+
+    internal fun get(key: K): V? = cache[LookupKey(key)]
+
+    internal fun put(key: K, value: V): V {
+        val weakKey = WeakKey(key)
+        cache.remove(weakKey)
+        cache[weakKey] = value
+        registry.register(key.toJsReference(), weakKey.toJsReference())
+        return value
     }
 
     actual inline fun getOrPut(key: K, loader: (K) -> V): V {
@@ -43,36 +53,30 @@ internal actual class WeakKeysCache<K : Any, V: Any>  {
         // The loop would be not ignorably cheap, because it would make a js-interop call for deref on
         // every iteration - a concern for scrolls with different text items (getOrPut is called often).
         // Here we rely on FinalizationRegistry to clean the unavailable (after GC) keys.
-        val weakKey = Key(key)
-
-        val existing = cache[weakKey]
-        if (existing != null) return existing
-
-        val value = loader(key)
-        cache[weakKey] = value
-
-        registry.register(key.toJsReference(), weakKey.toJsReference())
-
-        return value
+        get(key)?.let { return it }
+        return put(key, loader(key))
     }
 
-    internal class Key<K : Any>(key: K) {
-        private val ref = WeakReference(key)
-        private val hash: Int = key.hashCode()
+    private abstract class Key<K : Any> {
+        abstract val key: K?
 
-        override fun equals(other: Any?): Boolean {
+        final override fun equals(other: Any?): Boolean {
             if (this === other) return true
-            if (other == null) return false
-            other as Key<*>
-            val a = ref.get()
-            val b = other.ref.get()
-            if (a == null || b == null) {
-                // If either side is cleared, they should not be considered equal
-                return false
-            }
+            if (other !is Key<*>) return false
+            val a = key ?: return false
+            val b = other.key ?: return false
             return a == b
         }
+    }
 
+    private class LookupKey<K : Any>(override val key: K) : Key<K>() {
+        override fun hashCode(): Int = key.hashCode()
+    }
+
+    private class WeakKey<K : Any>(key: K) : Key<K>() {
+        private val ref = WeakReference(key)
+        private val hash: Int = key.hashCode()
+        override val key: K? get() = ref.get()
         override fun hashCode(): Int = hash
     }
 }
