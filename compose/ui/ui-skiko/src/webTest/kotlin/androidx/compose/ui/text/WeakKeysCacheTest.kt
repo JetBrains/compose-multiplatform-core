@@ -62,4 +62,23 @@ class WeakKeysCacheTest {
         assertEquals("200", value4.value)
         assertEquals(2, created)
     }
+
+    private class CollidingKey(val id: Int) {
+        override fun hashCode(): Int = 7
+        override fun equals(other: Any?): Boolean = other is CollidingKey && id == other.id
+    }
+
+    @Test
+    fun testHashCollisions() {
+        val cache = WeakKeysCache<CollidingKey, String>()
+        val k1 = CollidingKey(1)
+        val k2 = CollidingKey(2)
+        var loads = 0
+
+        assertEquals("one", cache.getOrPut(k1) { loads++; "one" })
+        assertEquals("two", cache.getOrPut(k2) { loads++; "two" })
+        assertEquals("one", cache.getOrPut(CollidingKey(1)) { error("Expected hit") })
+        assertEquals("two", cache.getOrPut(CollidingKey(2)) { error("Expected hit") })
+        assertEquals(2, loads)
+    }
 }

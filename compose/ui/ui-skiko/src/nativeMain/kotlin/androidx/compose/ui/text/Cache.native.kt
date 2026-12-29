@@ -17,35 +17,71 @@
 package androidx.compose.ui.text
 
 import kotlin.native.ref.WeakReference
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
+
+private const val MIN_CLEANUP_INTERVAL = 64
 
 internal actual class WeakKeysCache<K : Any, V: Any> {
     // TODO Use WeakHashMap once available https://youtrack.jetbrains.com/issue/KT-48075
-    private val cache = HashMap<Key<K>, V>()
+    private val lock = SynchronizedObject()
+    private var cache = HashMap<Key<K>, V>()
+    private var removedSinceRebuild = 0
+    private var operationsSinceCleanup = 0
 
-    actual inline fun getOrPut(key: K, loader: (K) -> V): V {
-        cache.entries.removeAll { !it.key.isAvailable }
-        return cache.getOrPut(Key(key)) { loader(key) }
+    private fun cleanIfNeededLocked() {
+        if (++operationsSinceCleanup < maxOf(MIN_CLEANUP_INTERVAL, cache.size)) {
+            return
+        }
+        operationsSinceCleanup = 0
+        val previousSize = cache.size
+        if (cache.entries.removeAll { it.key.key == null }) {
+            removedSinceRebuild += previousSize - cache.size
+            if (removedSinceRebuild >= maxOf(MIN_CLEANUP_INTERVAL, cache.size)) {
+                cache = HashMap(cache)
+                removedSinceRebuild = 0
+            }
+        }
     }
 
-    internal class Key<K : Any>(key: K) {
-        private val ref = WeakReference(key)
-        private val hash: Int = key.hashCode()
+    internal fun get(key: K): V? = synchronized(lock) {
+        cleanIfNeededLocked()
+        cache[LookupKey(key)]
+    }
 
-        val isAvailable get() = ref.value != null
+    internal fun put(key: K, value: V): V = synchronized(lock) {
+        cleanIfNeededLocked()
+        val weakKey = WeakKey(key)
+        cache.remove(weakKey)
+        cache[weakKey] = value
+        value
+    }
 
-        override fun equals(other: Any?): Boolean {
+    actual inline fun getOrPut(key: K, loader: (K) -> V): V {
+        get(key)?.let { return it }
+        return put(key, loader(key))
+    }
+
+    private abstract class Key<K : Any> {
+        abstract val key: K?
+
+        final override fun equals(other: Any?): Boolean {
             if (this === other) return true
-            if (other == null) return false
-            other as Key<*>
-            val a = ref.get()
-            val b = other.ref.get()
-            if (a == null || b == null) {
-                // If either side is cleared, they should not be considered equal
-                return false
-            }
+            if (other !is Key<*>) return false
+            val a = key ?: return false
+            val b = other.key ?: return false
             return a == b
         }
+    }
 
+    private class LookupKey<K : Any>(override val key: K) : Key<K>() {
+        override fun hashCode(): Int = key.hashCode()
+    }
+
+    private class WeakKey<K : Any>(key: K) : Key<K>() {
+        private val ref = WeakReference(key)
+        private val hash: Int = key.hashCode()
+        override val key: K? get() = ref.get()
         override fun hashCode(): Int = hash
     }
 }
