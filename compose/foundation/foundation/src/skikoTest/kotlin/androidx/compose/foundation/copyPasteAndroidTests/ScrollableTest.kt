@@ -152,7 +152,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.test.IgnoreIosTarget
 
 @OptIn(ExperimentalTestApi::class)
 class ScrollableTest {
@@ -3364,7 +3363,6 @@ class ScrollableTest {
 
     @Suppress("DEPRECATION")
     @Test
-    @IgnoreIosTarget // Fling behavior on iOS does not use screen density
     fun onDensityChange_shouldUpdateFlingBehavior() = runComposeUiTest {
         var density by mutableStateOf(density)
         var flingDelta = 0f

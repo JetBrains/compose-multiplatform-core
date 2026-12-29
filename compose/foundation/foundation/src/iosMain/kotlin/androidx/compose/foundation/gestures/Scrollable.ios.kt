@@ -16,19 +16,28 @@
 
 package androidx.compose.foundation.gestures
 
+import androidx.compose.animation.core.DecayAnimationSpec
 import androidx.compose.animation.core.generateDecayAnimationSpec
 import androidx.compose.foundation.cupertino.CupertinoScrollDecayAnimationSpec
 import androidx.compose.foundation.gestures.cupertino.CupertinoFlingBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+
+private fun cupertinoScrollDecay(density: Density): DecayAnimationSpec<Float> =
+    CupertinoScrollDecayAnimationSpec(density).generateDecayAnimationSpec()
 
 internal actual fun platformScrollableDefaultFlingBehavior(): ScrollableDefaultFlingBehavior =
-    CupertinoFlingBehavior(CupertinoScrollDecayAnimationSpec().generateDecayAnimationSpec())
+    CupertinoFlingBehavior(flingDecayFactory = ::cupertinoScrollDecay)
 
 @Composable
-internal actual fun rememberPlatformDefaultFlingBehavior(): FlingBehavior =
-    // Unlike other platforms, we don't need to remember it based on density,
-    // because it's density independent
-    remember {
-        platformScrollableDefaultFlingBehavior()
+internal actual fun rememberPlatformDefaultFlingBehavior(): FlingBehavior {
+    val density = LocalDensity.current
+    return remember(density.density) {
+        CupertinoFlingBehavior(
+            flingDecayFactory = ::cupertinoScrollDecay,
+            density = density,
+        )
     }
+}

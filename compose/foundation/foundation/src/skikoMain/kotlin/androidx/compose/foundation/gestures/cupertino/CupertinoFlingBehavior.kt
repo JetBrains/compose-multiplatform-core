@@ -22,22 +22,35 @@ import androidx.compose.animation.core.animateDecay
 import androidx.compose.foundation.gestures.DefaultScrollMotionDurationScale
 import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.ScrollableDefaultFlingBehavior
+import androidx.compose.foundation.gestures.UnityDensity
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 
+private val CupertinoFlingVelocityThreshold = 250.dp
+
 internal class CupertinoFlingBehavior(
-    private val flingDecay: DecayAnimationSpec<Float>,
+    private val flingDecayFactory: (Density) -> DecayAnimationSpec<Float>,
+    density: Density = UnityDensity,
     private val motionDurationScale: MotionDurationScale = DefaultScrollMotionDurationScale,
+) : ScrollableDefaultFlingBehavior {
+    private var flingDecay: DecayAnimationSpec<Float> = flingDecayFactory(density)
 
     /*
      * Post-drag inertia with velocity below [velocityThreshold] value will be consumed entirely
      * and not trigger any fling at all, value is approx and reverse-engineered from iOS 16 UIScrollView
      * blackbox
      */
-    private val velocityThreshold: Float = 500f
-) : ScrollableDefaultFlingBehavior {
+    private var velocityThreshold: Float = with(density) { CupertinoFlingVelocityThreshold.toPx() }
+
+    override fun updateDensity(density: Density) {
+        flingDecay = flingDecayFactory(density)
+        velocityThreshold = with(density) { CupertinoFlingVelocityThreshold.toPx() }
+    }
+
     override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
         if (abs(initialVelocity) < velocityThreshold) {
             return 0f
@@ -46,7 +59,7 @@ internal class CupertinoFlingBehavior(
         // come up with the better threshold, but we need it since spline curve gives us NaNs
         return withContext(motionDurationScale) {
             if (abs(initialVelocity) > 1f) {
-                var velocityLeft = initialVelocity
+                var velocityLeft = 0f
                 var lastValue = 0f
                 AnimationState(
                     initialValue = 0f,
@@ -56,12 +69,16 @@ internal class CupertinoFlingBehavior(
                     val consumed = try {
                         scrollBy(delta)
                     } catch (exception: CancellationException) {
+                        velocityLeft = this.velocity
+                        this.cancelAnimation()
                         0.0f
                     }
                     lastValue = value
-                    velocityLeft = this.velocity
                     // avoid rounding errors and stop if anything is unconsumed
-                    if (abs(delta - consumed) > 0.5f) this.cancelAnimation()
+                    if (abs(delta - consumed) > 0.5f) {
+                        velocityLeft = this.velocity
+                        this.cancelAnimation()
+                    }
                 }
                 velocityLeft
             } else {
