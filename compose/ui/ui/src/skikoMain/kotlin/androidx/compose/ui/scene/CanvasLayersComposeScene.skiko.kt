@@ -207,6 +207,15 @@ private class CanvasLayersComposeSceneImpl(
         }
 
     private var focusedLayer: AttachedComposeSceneLayer? = null
+        set(value) {
+            val previousOwner = focusedOwner
+            field = value
+            val newOwner = focusedOwner
+            if (previousOwner != newOwner) {
+                previousOwner.isTextInputEnabled = false
+                newOwner.isTextInputEnabled = true
+            }
+        }
     private val focusedOwner
         get() = focusedLayer?.owner ?: mainOwner
     private var gestureOwner: RootNodeOwner? = null
@@ -680,6 +689,7 @@ private class CanvasLayersComposeSceneImpl(
 
         init {
             owner.owner.showLayoutBounds = showLayoutBounds
+            owner.isTextInputEnabled = false  // Until the layer gets focused
             attachLayer(this)
         }
 

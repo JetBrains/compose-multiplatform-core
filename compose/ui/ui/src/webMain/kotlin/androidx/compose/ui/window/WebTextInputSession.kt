@@ -49,14 +49,14 @@ internal class WebTextInputSession(
                 }
             }
         }
-        suspendCancellableCoroutine<Nothing> { continuation ->
+        suspendCancellableCoroutine { continuation ->
             webTextInputService.startInput(
                 request,
                 onEditCommand = request.onEditCommand
             )
 
             continuation.invokeOnCancellation {
-                webTextInputService.stopInput()
+                webTextInputService.stopInput(request)
             }
         }
     }

@@ -20,7 +20,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.key.KeyEvent
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.input.EditCommand
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.ImeOptions
@@ -116,10 +115,28 @@ internal abstract class WebTextInputService :
     }
 
     override fun stopInput() {
+        // This method is called from the common code.
+        // It's not used in the new API, but we keep it for backward compatibility.
+    }
+
+    /**
+     * Stops the input started with the given [request], unless another request has already replaced
+     * it.
+     */
+    fun stopInput(request: PlatformTextInputMethodRequest) {
+        if (activeTextInputMethodRequest != request) return
+
+        backingDomInput?.stopHandlingEvents()
+        onWillStopInput()
         backingDomInput?.dispose()
         backingDomInput = null
         activeTextInputMethodRequest = null
     }
+
+    /**
+     * Called before the backing input is removed.
+     */
+    protected open fun onWillStopInput() {}
 
     override fun showSoftwareKeyboard() {
         backingDomInput?.focus()

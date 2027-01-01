@@ -16,8 +16,23 @@
 
 package androidx.compose.ui.window
 
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldBuffer.ChangeList
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focusedInputMethodRequests
 import androidx.compose.ui.isMacOs
 import androidx.compose.ui.sendCharTypedEvents
 import androidx.compose.ui.sendInputMethodEvent
@@ -25,12 +40,14 @@ import androidx.compose.ui.sendKeyEvent
 import androidx.compose.ui.sendKeyTypedEvent
 import androidx.compose.ui.sendPressAndReleaseKeyEvents
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.dp
 import java.awt.event.KeyEvent
 import java.awt.event.KeyEvent.KEY_PRESSED
 import java.awt.event.KeyEvent.KEY_RELEASED
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import org.junit.experimental.theories.Theories
 import org.junit.experimental.theories.Theory
 import org.junit.runner.RunWith
@@ -927,5 +944,103 @@ class WindowTypeTest : BaseWindowTextFieldTest() {
         window.sendKeyEvent(81, 'q', KEY_RELEASED)
 
         assertStateEquals("abcㅂ", selection = TextRange(4, 4), composition = TextRange(3, 4))
+    }
+
+    private var isDialogOpen by mutableStateOf(false)
+
+    // https://youtrack.jetbrains.com/issue/CMP-11366
+    @Theory
+    internal fun `input method works after dialog with text field closes`(
+        textFieldKind: TextFieldKind<*>
+    ) {
+        val dialogField = TextFieldState()
+        runTextFieldInWindowWithDialogTest(
+            textFieldKind = textFieldKind,
+            dialogContent = { BasicTextField(dialogField, it) }
+        ) {
+            isDialogOpen = true
+            awaitIdle()
+            window.sendInputMethodEvent("か", 0)
+            window.sendInputMethodEvent("か", 1)
+            awaitIdle()
+            assertEquals("か", dialogField.text.toString())
+            assertStateEquals("abc", selection = TextRange(3), composition = null)
+
+            isDialogOpen = false
+            awaitIdle()
+            assertNotNull(window.focusedInputMethodRequests())
+            window.sendInputMethodEvent("き", 0)
+            assertStateEquals("abcき", selection = TextRange(4), composition = TextRange(3, 4))
+            window.sendInputMethodEvent("き", 1)
+            assertStateEquals("abcき", selection = TextRange(4), composition = null)
+            assertEquals("か", dialogField.text.toString())
+        }
+    }
+
+    // https://youtrack.jetbrains.com/issue/CMP-11371
+    @Theory
+    internal fun `input method does not edit text field under dialog`(
+        textFieldKind: TextFieldKind<*>
+    ) = runTextFieldInWindowWithDialogTest(
+        textFieldKind = textFieldKind,
+        dialogContent = { Box(it.size(10.dp).focusable()) }
+    ) {
+        isDialogOpen = true
+        awaitIdle()
+        assertNull(window.focusedInputMethodRequests())
+        window.sendCharTypedEvents('e')
+        window.sendInputMethodEvent("é", 1)
+        assertStateEquals("abc", selection = TextRange(3), composition = null)
+
+        isDialogOpen = false
+        awaitIdle()
+        window.sendInputMethodEvent("é", 1)
+        assertStateEquals("abcé", selection = TextRange(4), composition = null)
+    }
+
+    @Theory
+    internal fun `composition is committed when dialog opens`(
+        textFieldKind: TextFieldKind<*>
+    ) = runTextFieldInWindowWithDialogTest(
+        textFieldKind = textFieldKind,
+        dialogContent = { Box(it.size(10.dp).focusable()) }
+    ) {
+        window.sendInputMethodEvent("か", 0)
+        assertStateEquals("abcか", selection = TextRange(4), composition = TextRange(3, 4))
+
+        isDialogOpen = true
+        assertStateEquals("abcか", selection = TextRange(4), composition = null)
+        // JBR also sends an event to commit the composition; it must not insert the text again
+        window.sendInputMethodEvent("か", 1)
+        assertStateEquals("abcか", selection = TextRange(4), composition = null)
+
+        isDialogOpen = false
+        assertStateEquals("abcか", selection = TextRange(4), composition = null)
+    }
+
+    private fun <S : TextFieldTestScope> runTextFieldInWindowWithDialogTest(
+        textFieldKind: TextFieldKind<S>,
+        dialogContent: @Composable (Modifier) -> Unit,
+        body: suspend S.() -> Unit
+    ) {
+        isDialogOpen = false
+        runTextFieldTest(
+            textFieldKind = textFieldKind,
+            name = "Text field under dialog",
+            initialText = "abc",
+            initialSelection = TextRange(3),
+            additionalContent = {
+                if (isDialogOpen) {
+                    Dialog(onDismissRequest = {}) {
+                        val focusRequester = remember { FocusRequester() }
+                        dialogContent(Modifier.focusRequester(focusRequester))
+                        LaunchedEffect(focusRequester) {
+                            focusRequester.requestFocus()
+                        }
+                    }
+                }
+            },
+            body = body
+        )
     }
 }
