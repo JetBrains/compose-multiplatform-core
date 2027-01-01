@@ -17,11 +17,9 @@
 package androidx.compose.ui.platform
 
 import androidx.compose.ui.input.key.KeyEvent
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.input.EditCommand
 import androidx.compose.ui.text.input.ImeOptions
 import androidx.compose.ui.text.input.TextFieldValue
-import kotlin.js.js
 import kotlinx.browser.window
 import org.w3c.dom.HTMLElement
 
@@ -116,8 +114,16 @@ internal class BackingDomInput(
         focus()
     }
 
-    fun dispose() {
+    /**
+     * Stops handling new input events. Must be called before the focus moves away from the
+     * [backingElement] due to the input being stopped.
+     */
+    fun stopHandlingEvents() {
         inputStrategy.dispose()
+    }
+
+    fun dispose() {
+        stopHandlingEvents()
         backingElement.remove()
     }
 }

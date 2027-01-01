@@ -51,6 +51,7 @@ internal class DomInputStrategy(
 
     private var lastMeaningfulUpdate = TextFieldValue("")
     private var isInCompositionMode = false
+    private var isDisposed = false
 
     // To avoid the re-triggering of the selection change
     internal var pauseSelectionChangeListener = false
@@ -131,7 +132,7 @@ internal class DomInputStrategy(
         })
 
         htmlInput.addEventListener("beforeinput", { evt ->
-            if (evt is InputEvent) {
+            if (evt is InputEvent && !isDisposed) {
                 val inputExt = evt.asInputEventExt()
 
                 inputExt.firstRange = inputExt.getTargetRanges()[0]
@@ -161,7 +162,11 @@ internal class DomInputStrategy(
 
         htmlInput.addEventListener("compositionend", { evt ->
             isInCompositionMode = false
-            nativeInputEventsProcessor.registerEvent(evt as CompositionEvent)
+            // When the input loses focus, the browser ends the composition. At this point it has
+            // already been committed by Compose, and must not be committed again.
+            if (!isDisposed) {
+                nativeInputEventsProcessor.registerEvent(evt as CompositionEvent)
+            }
         })
 
         selectionChangeListener = listener@{ _ ->
@@ -199,6 +204,7 @@ internal class DomInputStrategy(
     }
 
     fun dispose() {
+        isDisposed = true
         document.removeEventListener("selectionchange", selectionChangeListener)
         htmlInput.removeEventListener("selectionchange", selectionChangeListener)
         selectionChangeListener = null

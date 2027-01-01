@@ -59,6 +59,7 @@ open class BaseWindowTextFieldTest {
         name: String,
         initialText: String = "",
         initialSelection: TextRange = TextRange.Zero,
+        additionalContent: @Composable () -> Unit = {},
         body: suspend S.() -> Unit
     ) = runApplicationTest {
         var scope: S? = null
@@ -84,6 +85,7 @@ open class BaseWindowTextFieldTest {
                         scope.TextField()
                     }
                 }
+                additionalContent()
             }
         }
 
@@ -237,6 +239,7 @@ open class BaseWindowTextFieldTest {
                     @Composable
                     override fun TextField() {
                         val focusRequester = remember { FocusRequester() }
+                        @Suppress("DEPRECATION")
                         BasicTextField(
                             value = textFieldValue,
                             onValueChange = {

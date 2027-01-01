@@ -52,22 +52,23 @@ internal class DesktopTextInputService2(
     suspend fun startInputMethod(request: PlatformTextInputMethodRequest): Nothing {
         val coroutineScope = CoroutineScope(currentCoroutineContext())
         suspendCancellableCoroutine<Nothing> { continuation ->
-            coroutineScope.startInput(request)
+            val session = InputMethodSession(component, request)
+            coroutineScope.startInput(session, request)
             continuation.invokeOnCancellation {
-                stopInput()
+                stopInput(session)
                 coroutineScope.cancel()
             }
         }
     }
 
-    private fun CoroutineScope.startInput(request: PlatformTextInputMethodRequest) {
+    private fun CoroutineScope.startInput(
+        session: InputMethodSession,
+        request: PlatformTextInputMethodRequest
+    ) {
         extraCommitEventWorkaround.onStartInput()
 
-        component.enableInput(
-            InputMethodSession(component, request).also {
-                inputMethodSession = it
-            }
-        )
+        inputMethodSession = session
+        component.enableInput(session)
 
         // During composition, the selection should be collapsed and at the end of the composition.
         // If it changes unexpectedly, finish composing.
@@ -103,7 +104,10 @@ internal class DesktopTextInputService2(
         }
     }
 
-    private fun stopInput() {
+    private fun stopInput(session: InputMethodSession) {
+        // A session in another layer may have already replaced this one
+        if (inputMethodSession != session) return
+
         component.disableInput()
 
         this.inputMethodSession = null

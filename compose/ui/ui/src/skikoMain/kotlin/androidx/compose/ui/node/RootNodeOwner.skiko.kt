@@ -111,7 +111,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 
@@ -155,6 +157,22 @@ internal class RootNodeOwner(
             }
         }
     var density by mutableStateOf(density)
+
+    /**
+     * Whether this owner receives text input from the platform.
+     *
+     * Owners in the same scene share the platform's text input service, so only one of them should
+     * have this set at any time. While it's `false`, the text input session of this owner remains
+     * active, but it's disconnected from the platform until the value becomes `true` again.
+     *
+     * This is equivalent to the window focus on Android, where each layer is a separate window.
+     */
+    var isTextInputEnabled: Boolean
+        get() = _isTextInputEnabled.value
+        set(value) {
+            _isTextInputEnabled.value = value
+        }
+    private val _isTextInputEnabled = MutableStateFlow(true)
 
     private var _layoutDirection by mutableStateOf(layoutDirection)
     var layoutDirection: LayoutDirection
@@ -519,25 +537,56 @@ internal class RootNodeOwner(
         ) : PlatformTextInputSessionScope, CoroutineScope by coroutineScope {
             private val innerSessionMutex = SessionMutex<Nothing?>()
 
-            @OptIn(InternalTextApi::class)
             override suspend fun startInputMethod(request: PlatformTextInputMethodRequest): Nothing {
-                innerSessionMutex.withSessionCancellingPrevious<Nothing>(
+                innerSessionMutex.withSessionCancellingPrevious(
                     sessionInitializer = { null }
                 ) {
                     coroutineScope {
-                        // Currently TextInputService is used for keyboard show/hide actions and for
-                        // backward compatibility by the LocalTextInputService.
-                        // startInput and stopInput calls are required to properly configure the service
-                        // and allow it to pass keyboard show/hide calls to the PlatformTextInputService.
-                        launch(start = CoroutineStart.UNDISPATCHED) {
-                            suspendCancellableCoroutine<Nothing> {
-                                textInputService.startInput()
-                                it.invokeOnCancellation {
-                                    textInputService.stopInput()
+                        var connection: Job? = null
+                        _isTextInputEnabled.collect { isEnabled ->
+                            if (isEnabled) {
+                                // Must be undispatched because some platforms (e.g. Safari) only
+                                // allow showing the keyboard synchronously with a user action.
+                                connection = this@coroutineScope.launch(
+                                    start = CoroutineStart.UNDISPATCHED
+                                ) {
+                                    connectToPlatform(request)
                                 }
+                            } else {
+                                connection?.let {
+                                    request.finishComposition()
+                                    it.cancelAndJoin()
+                                }
+                                connection = null
                             }
                         }
-                        platformContext.startInputMethod(request)
+                    }
+                }
+            }
+
+            @OptIn(InternalTextApi::class)
+            private suspend fun connectToPlatform(
+                request: PlatformTextInputMethodRequest
+            ): Nothing = coroutineScope {
+                // Currently TextInputService is used for keyboard show/hide actions and for
+                // backward compatibility by the LocalTextInputService.
+                // startInput and stopInput calls are required to properly configure the service
+                // and allow it to pass keyboard show/hide calls to the PlatformTextInputService.
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    suspendCancellableCoroutine<Nothing> {
+                        textInputService.startInput()
+                        it.invokeOnCancellation {
+                            textInputService.stopInput()
+                        }
+                    }
+                }
+                platformContext.startInputMethod(request)
+            }
+
+            private fun PlatformTextInputMethodRequest.finishComposition() {
+                if (state.composition != null) {
+                    editText {
+                        finishComposingText()
                     }
                 }
             }

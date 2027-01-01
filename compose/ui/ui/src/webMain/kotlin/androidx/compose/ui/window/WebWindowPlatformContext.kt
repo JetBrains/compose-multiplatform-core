@@ -18,7 +18,6 @@ package androidx.compose.ui.window
 
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ExperimentalMediaQueryApi
-import androidx.compose.ui.UiMediaScope
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.key.KeyEvent
@@ -26,7 +25,6 @@ import androidx.compose.ui.input.pointer.BrowserCursor
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.platform.PlatformContext
 import androidx.compose.ui.platform.PlatformPrefetchScheduler
-import androidx.compose.ui.platform.PlatformScreenReader
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.platform.WebHapticFeedback
@@ -137,18 +135,17 @@ internal abstract class WebWindowPlatformContext(
                 return DpRect(DpOffset(left.dp, top.dp), dpRect.size)
             }
 
-            override fun processKeyboardEvent(keyEvent: KeyEvent): Boolean {
-                return sendKeyEvent(keyEvent)
+            override fun processKeyboardEvent(keyboardEvent: KeyEvent): Boolean {
+                return sendKeyEvent(keyboardEvent)
             }
 
-            override fun stopInput() {
-                // super.stopInput() will remove the focused backing html input.
+            override fun onWillStopInput() {
+                // The focused backing html input is about to be removed.
                 // Once a focused HTML element is removed, the browser moves focus to <body>.
                 // Focus the canvas first so it retains focus after the backing input is removed:
                 if (!canvas.isFocused()) {
                     canvas.focus()
                 }
-                super.stopInput()
             }
         }
     }
